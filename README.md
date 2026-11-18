@@ -1,7 +1,7 @@
 <div align="center">
   <img src="Brand/Banners/SakuraCord-README-Header.svg" width="1200" alt="SakuraCord">
 
-  <p>A fast, native Discord client shaped around SwiftUI, macOS, and the way desktop chat should feel.</p>
+  <p>A fast, native Discord client shaped around SwiftUI, macOS, and the way desktop chat should feel!</p>
 
   <p>
     <a href="https://github.com/SakuraCordApp/SakuraCord/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/release/SakuraCordApp/SakuraCord.svg?label=Release&amp;mode=dark&amp;size=sm"><img alt="Latest release" src="https://shieldcn.dev/github/release/SakuraCordApp/SakuraCord.svg?label=Release&amp;mode=light&amp;size=sm"></picture></a>
