@@ -17,10 +17,6 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: ios-release
-  cancel-in-progress: false
-
 jobs:
   build:
     if: github.event_name == 'workflow_dispatch' && inputs.version != ''
@@ -39,8 +35,12 @@ jobs:
 
   source:
     needs: build
-    if: ${{ !cancelled() && needs.build.result != 'failure' }}
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-latest
+    # Only this job queues, so a build waiting for a Mac never holds up the source.
+    concurrency:
+      group: ios-release-source
+      cancel-in-progress: false
     permissions:
       contents: read
       pages: write

@@ -1,0 +1,32 @@
+name: Retry iOS release
+
+# GitHub cancels a job that gets no Mac within 15 minutes. This asks again, up to
+# five attempts in all. A build that ran and failed, or that someone cancelled, stays so.
+on:
+  workflow_run:
+    workflows: [iOS release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - run: |
+          job="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" -q '.jobs[] | select(.name == "build").id')"
+          messages="$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations" -q '.[].message')"
+          echo "$messages"
+          if [[ "$messages" == *"not acquired by Runner"* ]]; then
+            gh run rerun "$RUN" --repo "$GITHUB_REPOSITORY" --failed
+          fi

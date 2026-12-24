@@ -307,6 +307,7 @@ iPad/release.sh 0.2.0 "What changed"
 It builds an unsigned IPA and publishes it as release `ios-v0.2.0`. Only changed
 files compile again. Without a Mac, `gh workflow run ios-release.yml -f version=0.2.0
 -f notes="What changed"` runs the same script on GitHub, from scratch.
+GitHub may have no Mac free; `ios-release-retry.yml` then asks again.
 
 Every published, edited or deleted release makes the **iOS release** workflow
 redeploy the install page and `apps.json`, the source that AltStore, SideStore,
