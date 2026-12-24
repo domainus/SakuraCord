@@ -74,20 +74,29 @@ jobs:
           ARTIFACT: ${{ steps.site.outputs.artifact_id }}
         run: |
           api="repos/$GITHUB_REPOSITORY"
-          commit="$(gh api "$api/git/commits" -f message="Deploy iOS source, run $GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" \
-            -f tree="$(git rev-parse 'HEAD^{tree}')" -f "parents[]=$(git rev-parse HEAD)" -q .sha)"
-          token="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)"
-          echo "::add-mask::$token"
-          url="$(gh api "$api/pages/deployments" -F artifact_id="$ARTIFACT" -f pages_build_version="$commit" \
-            -f oidc_token="$token" -q .page_url)"
-          echo "page_url=$url" >> "$GITHUB_OUTPUT"
-          for _ in $(seq 60); do
-            status="$(gh api "$api/pages/deployments/$commit" -q .status)"
-            echo "$commit ${status:-waiting}"
-            case "$status" in
-              succeed) exit 0 ;;
-              *failed* | *error* | *cancelled* | *lost*) exit 1 ;;
-            esac
-            sleep 5
+          deploy() {
+            local commit token url status
+            commit="$(gh api "$api/git/commits" -f message="Deploy iOS source, run $GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT, try $1" \
+              -f tree="$(git rev-parse 'HEAD^{tree}')" -f "parents[]=$(git rev-parse HEAD)" -q .sha)" || return 1
+            token="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)" || return 1
+            echo "::add-mask::$token"
+            url="$(gh api "$api/pages/deployments" -F artifact_id="$ARTIFACT" -f pages_build_version="$commit" \
+              -f oidc_token="$token" -q .page_url)" || return 1
+            for _ in $(seq 60); do
+              status="$(gh api "$api/pages/deployments/$commit" -q .status)" || status=""
+              echo "$commit ${status:-waiting}"
+              case "$status" in
+                succeed) echo "page_url=$url" >> "$GITHUB_OUTPUT"; return 0 ;;
+                *failed* | *error* | *cancelled* | *lost*) return 1 ;;
+              esac
+              sleep 5
+            done
+            return 1
+          }
+          # Pages now and then fails a deployment for no reason of ours.
+          for try in 1 2 3; do
+            deploy "$try" && exit 0
+            echo "::warning::Pages deployment failed, try $try of 3"
+            [[ $try == 3 ]] || sleep 15
           done
           exit 1
