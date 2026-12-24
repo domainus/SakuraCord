@@ -275,13 +275,13 @@ override no longer matches anything in `App/`; update or remove that rule.
 `iPad/Sources/AppKit` implements the AppKit API the app uses on top of UIKit,
 including the event routing behind `mouseDown`, `keyDown` and tracking areas. New
 AppKit use in `App/` may need a matching addition there. A file in
+`iPad/Overrides/` replaces the macOS file of the same path where the platforms
+genuinely differ, such as the app entry point.
+
 A view's `menu(for:)` opens on a long press as well as a secondary click, so a menu
 needs no iOS code of its own. Wording that only fits a Mac is replaced by the
 `WORDING` list in `sync_sources.py`, and settings only a Mac has are hidden in
 `Platform/PadSettings.swift`.
-
-`iPad/Overrides/` replaces the macOS file of the same path where the platforms
-genuinely differ, such as the app entry point.
 
 Debug builds sign in to the local [simulator](../script/simulator.sh) with the same
 launch arguments as the macOS app plus a token, so nothing has to be typed:
