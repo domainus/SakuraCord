@@ -750,7 +750,7 @@ FILE_RULES = {
     ],
     # Reports go to the macOS project's tracker, which does not cover this build.
     "AppModelIssueReports.swift": [
-        (re.compile(r"        issueReports[.]present\(kind\)\n"), "        PadLinks.openProject()\n"),
+        (re.compile(r"        issueReports[.]present\(kind\)\n"), "        PadLinks.openNewIssue()\n"),
     ],
     "AboutSettingsServices.swift": [
         (re.compile(r'"https://github[.]com/SakuraCordApp/SakuraCord"'), '"https://github.com/domainus/SakuraCord"'),

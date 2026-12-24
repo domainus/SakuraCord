@@ -7,6 +7,7 @@ nonisolated enum PadLinks {
     static let project = "https://github.com/domainus/SakuraCord"
 
     @MainActor static func openProject() { NSWorkspace.shared.open(URL(string: project)!) }
+    @MainActor static func openNewIssue() { NSWorkspace.shared.open(URL(string: project + "/issues/new/choose")!) }
 }
 
 extension RichMediaItem {
