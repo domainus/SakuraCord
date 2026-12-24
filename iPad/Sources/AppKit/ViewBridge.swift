@@ -342,7 +342,8 @@ enum ViewBridge {
     // MARK: Hover and scroll wheel
 
     static func installHover(on view: UIView) {
-        guard objc_getAssociatedObject(view, &hoverKey) == nil else { return }
+        // A phone has no pointer, and a finger must not leave a row looking hovered.
+        guard UIDevice.current.userInterfaceIdiom != .phone, objc_getAssociatedObject(view, &hoverKey) == nil else { return }
         let hover = UIHoverGestureRecognizer(target: PointerRouter.shared, action: #selector(PointerRouter.hover(_:)))
         hover.cancelsTouchesInView = false
         hover.delaysTouchesBegan = false
@@ -360,13 +361,15 @@ enum ViewBridge {
         objc_setAssociatedObject(view, &scrollKey, pan, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
-    /// Touch has no secondary click, so a long press opens the same context menus.
-    static func installContextMenuPress(on view: UIView) {
-        guard objc_getAssociatedObject(view, &pressKey) == nil else { return }
-        let press = UILongPressGestureRecognizer(target: PointerRouter.shared, action: #selector(PointerRouter.contextPress(_:)))
+    /// Touch has no secondary click, so a long press opens the same context menus. It is
+    /// on the window because many menus belong to overlays that let every touch through.
+    static func installContextMenuPress(on window: UIWindow) {
+        guard objc_getAssociatedObject(window, &pressKey) == nil else { return }
+        let press = ContextMenuPress(target: PointerRouter.shared, action: #selector(PointerRouter.contextPress(_:)))
         press.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        view.addGestureRecognizer(press)
-        objc_setAssociatedObject(view, &pressKey, press, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        press.delegate = PointerRouter.shared
+        window.addGestureRecognizer(press)
+        objc_setAssociatedObject(window, &pressKey, press, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
     private static var appClasses: [ObjectIdentifier: Bool] = [:]
@@ -390,8 +393,8 @@ enum ViewBridge {
         if overrides(view, #selector(UIResponder.scrollWheel(with:)), base: UIResponder.self), !(view is UIScrollView) {
             installScrollWheel(on: view)
         }
-        if overrides(view, #selector(UIView.menu(for:)), base: UIView.self) {
-            installContextMenuPress(on: view)
+        if let window = view.window, overrides(view, #selector(UIView.menu(for:)), base: UIView.self) {
+            installContextMenuPress(on: window)
         }
         if overrides(view, #selector(UIView.viewDidChangeEffectiveAppearance), base: UIView.self) {
             view.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: UIView, _: UITraitCollection) in
@@ -541,7 +544,11 @@ extension UIView {
     }
 
     @objc func ak_swizzled_touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if routes(#selector(UIResponder.mouseUp(with:))), let mouse = mouseEvent(.leftMouseUp, touches, event) {
+        if routes(#selector(UIResponder.mouseUp(with:))), var mouse = mouseEvent(.leftMouseUp, touches, event) {
+            // A press that opened a menu must not also click what it landed on.
+            if PointerRouter.shared.didOpenMenu {
+                mouse = NSEvent(type: .leftMouseUp, location: NSEvent.offScreen, window: window)
+            }
             mouseUp(with: mouse)
             return
         }
@@ -652,6 +659,9 @@ extension UIWindow {
         if event.type == .touches, !ak_isKeyboard, let touch = event.allTouches?.first {
             let location = touch.location(in: nil)
             NSEvent.lastLocation = location
+            if touch.phase == .began { PointerRouter.shared.didOpenMenu = false }
+            NSEvent.isTouching = touch.phase != .ended && touch.phase != .cancelled
+            if touch.type != .indirectPointer { NSEvent.isHovering = false }
             NSEvent.currentModifiers = NSEvent.ModifierFlags(event.modifierFlags)
             let isSecondary = event.buttonMask.contains(.secondary)
             let type: NSEvent.EventType? = switch touch.phase {
@@ -719,7 +729,13 @@ extension UIView {
     }
 }
 
-final class PointerRouter: NSObject {
+/// SwiftUI's button gesture claims a touch as soon as it lands, which would rule out
+/// the press. Scrolling still does: the finger moves too far for a press.
+private final class ContextMenuPress: UILongPressGestureRecognizer {
+    override func canBePrevented(by _: UIGestureRecognizer) -> Bool { false }
+}
+
+final class PointerRouter: NSObject, UIGestureRecognizerDelegate {
     static let shared = PointerRouter()
 
     @objc func hover(_ recognizer: UIHoverGestureRecognizer) {
@@ -727,6 +743,7 @@ final class PointerRouter: NSObject {
         let location = recognizer.location(in: view)
         let windowLocation = recognizer.location(in: nil)
         NSEvent.lastLocation = windowLocation
+        NSEvent.isHovering = recognizer.state == .began || recognizer.state == .changed
         NSEvent.currentModifiers = NSEvent.ModifierFlags(recognizer.modifierFlags)
         let isOver = (recognizer.state == .began || recognizer.state == .changed)
             && !view.ak_isCovered(atWindowPoint: windowLocation)
@@ -753,19 +770,50 @@ final class PointerRouter: NSObject {
         }
     }
 
-    @objc func contextPress(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began, let view = recognizer.view else { return }
-        let location = recognizer.location(in: nil)
+    /// Whether the touch now on screen, or the last one, opened a menu.
+    fileprivate(set) var didOpenMenu = false
+    private var pressedMenu: (menu: NSMenu, view: UIView)?
+
+    /// Finds the menu a secondary click would open here. With none, the press is left
+    /// to whatever else wants it.
+    func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard let window = recognizer.view as? UIWindow else { return false }
+        let location = recognizer.location(in: window)
         NSEvent.lastLocation = location
-        let event = NSEvent(type: .rightMouseDown, location: location, window: view.window, clickCount: 1, buttonNumber: 1)
+        let previous = NSEvent.current
+        let event = NSEvent(type: .rightMouseDown, location: location, window: window, clickCount: 1, buttonNumber: 1)
         NSEvent.current = event
-        guard let menu = view.menu(for: event) else { return }
+        defer { if pressedMenu == nil { NSEvent.current = previous } }
+        pressedMenu = nil
+        var candidate = window.hitTest(location, with: nil)
+        while let view = candidate {
+            if let menu = view.menu(for: event) {
+                pressedMenu = (menu, view)
+                didOpenMenu = true
+                return true
+            }
+            candidate = view.superview
+        }
+        return false
+    }
+
+    @objc func contextPress(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began, let (menu, view) = pressedMenu else { return }
+        pressedMenu = nil
         let point = recognizer.location(in: view)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         // Hands the finger back: a menu shown under a touch that is still down takes
-        // the lift for a tap outside it and closes.
-        recognizer.isEnabled = false
-        recognizer.isEnabled = true
+        // the lift for a tap outside it and closes. A button under it would take the
+        // lift for a tap as well.
+        NSEvent.current = NSEvent(type: .leftMouseDown, location: recognizer.location(in: nil), window: view.window)
+        var touched = view.window?.hitTest(recognizer.location(in: nil), with: nil)
+        while let current = touched {
+            for other in current.gestureRecognizers ?? [] where other.isEnabled {
+                other.isEnabled = false
+                other.isEnabled = true
+            }
+            touched = current.superview
+        }
         Task { @MainActor in menu.popUpForLongPress(at: point, in: view) }
     }
 

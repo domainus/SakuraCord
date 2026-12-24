@@ -99,7 +99,7 @@ public extension UIWindow {
     var contentView: UIView? { rootViewController?.view }
     var contentViewController: UIViewController? { rootViewController }
     var currentEvent: NSEvent? { NSEvent.current }
-    var mouseLocationOutsideOfEventStream: CGPoint { NSEvent.lastLocation }
+    var mouseLocationOutsideOfEventStream: CGPoint { NSEvent.hoverLocation }
     var attachedSheet: UIWindow? { nil }
     var sheets: [UIWindow] { [] }
     var childWindows: [UIWindow]? { [] }
@@ -283,7 +283,8 @@ public final class NSWorkspace: NSObject {
     }
 
     public func activateFileViewerSelecting(_ urls: [URL]) {
-        guard let url = urls.first else { return }
+        // The Files app shows a file at its path; a file URL itself opens nothing.
+        guard let path = urls.first?.path(percentEncoded: true), let url = URL(string: "shareddocuments://" + path) else { return }
         UIApplication.shared.open(url)
     }
 

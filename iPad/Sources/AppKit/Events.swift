@@ -196,9 +196,18 @@ public nonisolated final class NSEvent: NSObject {
 
     public internal(set) nonisolated(unsafe) static var current: NSEvent?
     nonisolated(unsafe) static var lastLocation: CGPoint = .zero
+    static let offScreen = CGPoint(x: -100_000, y: -100_000)
     nonisolated(unsafe) static var currentModifiers: ModifierFlags = []
 
     public class var mouseLocation: CGPoint { lastLocation }
+
+    /// A finger points at something only while it is down, and a pointer only while it hovers.
+    nonisolated(unsafe) static var isTouching = false
+    nonisolated(unsafe) static var isHovering = false
+    /// Where the pointer rests: nowhere once a finger has lifted.
+    public class var hoverLocation: CGPoint {
+        isTouching || isHovering ? lastLocation : offScreen
+    }
     public class var modifierFlags: ModifierFlags { currentModifiers }
     public class var pressedMouseButtons: Int { 0 }
 

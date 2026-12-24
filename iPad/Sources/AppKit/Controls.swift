@@ -828,16 +828,31 @@ public struct NSCheckboxToggleStyle: ToggleStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        Button {
-            configuration.isOn.toggle()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square")
+        Checkbox(configuration: configuration)
+    }
+
+    private struct Checkbox: View {
+        let configuration: Configuration
+        @Environment(\.labelsVisibility) private var labelsVisibility
+
+        var body: some View {
+            Button {
+                configuration.isOn.toggle()
+            } label: {
+                let box = Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square")
                     .foregroundStyle(configuration.isOn ? Color.accentColor : Color.secondary)
-                configuration.label
+                if labelsVisibility == .hidden {
+                    box.imageScale(.large).padding(6).contentShape(Rectangle())
+                } else {
+                    HStack(spacing: 6) {
+                        box
+                        configuration.label
+                    }
+                }
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel { _ in configuration.label }
         }
-        .buttonStyle(.plain)
     }
 }
 

@@ -113,6 +113,8 @@ struct PadToolbarSearchField: View {
                 text: friendsSearch ? $model.friendsSearchText
                     : local ? $onboarding.channelSearch : $model.messageSearchInputText,
                 prompt: Text(model.isBrowsingGuildChannels ? "Search Channels" : model.messageSearchPromptTitle)
+                    // The toolbar would tint it after a sheet closes.
+                    .foregroundStyle(Color(uiColor: .placeholderText))
             )
             .textFieldStyle(.plain)
             .font(.system(size: 17))
@@ -165,6 +167,7 @@ struct PadToolbarSearchField: View {
         .onChange(of: wantsFocus, initial: true) { _, wanted in
             if isFocused != wanted { isFocused = wanted }
         }
+        .onChange(of: layout.destinationsChosen) { isFocused = false }
         .onChange(of: isFocused) { _, focused in
             if friendsSearch {
                 friends.isSearchFocused = focused

@@ -121,6 +121,14 @@ PICKER_FRAME = (
     ".frame(width: ChatChromeMetrics.emojiPickerWidth).frame(idealHeight: InterfaceScale.metric(420), maxHeight: InterfaceScale.metric(420))",
 )
 
+PAD_TIMELINE_INSETS = [
+    (re.compile(r"(    let bottomContentInset: CGFloat\n)(    (?:var|let) editRequest: )"),
+     lambda m: m.group(1) + "    @State private var padOverlap = PadLayout.homeIndicatorHeight\n" + m.group(2)),
+    (re.compile(r"bottomContentInset: bottomContentInset(,\n *unreadMessageID)"), lambda m: "bottomContentInset: bottomContentInset + padOverlap" + m.group(1)),
+    (re.compile(r"(showsLoadingSkeleton: showsLoadingSkeleton,\n *bottomContentInset: bottomContentInset)(\n *\)\))"),
+     lambda m: m.group(1) + " + padOverlap" + m.group(2) + "\n        .background { PadHomeIndicatorReader(overlap: $padOverlap) }"),
+]
+
 FILE_RULES = {
     # arrowEdge means the anchor's edge on macOS but the popover's edge on iOS, where
     # it is also strict: a popover forced toward a window edge collapses. Without it,
@@ -133,6 +141,8 @@ FILE_RULES = {
         (re.compile(r"width: max\(0, contentSize[.]width\)"), "width: max(0, nsContentSize.width)"),
     ],
     "StableAnchoredPopover.swift": [
+        # NSPopover here may cover its anchor to stay on screen; a card squeezed beside it is cut off.
+        (re.compile(r"CGSize\(width: min\(contentSize[.]width, available\), height: contentSize[.]height\)"), "contentSize"),
         (re.compile(r"!self[.]isInsidePopover\(event[.]window, popover: popover\)"), "!popover.ak_contains(event)"),
         (re.compile(r"popover[.]contentViewController[?][.]view[.]window[?][.]ignoresMouseEvents =\s*configuration[.]ignoresMouseEvents"),
          "popover.contentViewController?.view.isUserInteractionEnabled = !configuration.ignoresMouseEvents"),
@@ -183,11 +193,27 @@ FILE_RULES = {
         (re.compile(r"screen[.]displayLink\("), "CADisplayLink("),
     ],
     "SettingsView.swift": [
+        # A phone opens on the list, and moves on when something in it is chosen.
+        (re.compile(r"(    @State private var columnVisibility: NavigationSplitViewVisibility = [.]all\n)"),
+         lambda m: m.group(1) + "    @State private var padColumn: NavigationSplitViewColumn = .sidebar\n    @Environment(\\.dismiss) private var padDismiss\n"),
+        (re.compile(r"NavigationSplitView\(columnVisibility: [$]columnVisibility\)"),
+         "NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $padColumn)"),
+        (re.compile(r"onSearchResultActivated: dismissSearchFocus\n( *)\)"),
+         lambda m: "onSearchResultActivated: {\n                    dismissSearchFocus()\n                    padColumn = .detail\n                },\n                padPageChosen: { padColumn = .detail }\n" + m.group(1) + ")\n            .navigationTitle(Text(verbatim: \"Settings\"))\n            .toolbarTitleDisplayMode(.inline)\n            .toolbar { ToolbarItem(placement: .cancellationAction) { if padColumn == .sidebar, PadLayout.isPhoneSized { padCloseButton } } }"),
+        (re.compile(r"( *)controlID: request[.]controlID\n( *)\)\n( *// The profile picker)"),
+         lambda m: f"{m.group(1)}controlID: request.controlID\n{m.group(2)})\n{m.group(2)}padColumn = .detail\n{m.group(3)}"),
+        (re.compile(r"(    private func dismissSearchFocus\(\) [{])"),
+         lambda m: """    private var padCloseButton: some View {
+        Button("Close", systemImage: "xmark") { padDismiss() }
+            .keyboardShortcut("w", modifiers: .command)
+    }
+
+""" + m.group(1)),
         # A column's background belongs to its content here; set outside the split view it does nothing.
         (re.compile(r"[.]navigationSplitViewColumnWidth\(min: 190, ideal: 220, max: 280\)"),
-         lambda m: ".containerBackground(.clear, for: .navigation)\n            " + m.group(0)),
+         ".containerBackground(.clear, for: .navigation)\n            .navigationSplitViewColumnWidth(min: 240, ideal: 270, max: 300)"),
         (re.compile(r"(profileEditor: profileEditor\n            \))(\n        [}]\n        [.]searchable)"),
-         lambda m: m.group(1) + "\n            .containerBackground(.clear, for: .navigation)" + m.group(2)),
+         lambda m: m.group(1) + "\n            .containerBackground(.clear, for: .navigation)\n            .toolbar { ToolbarItem(placement: .topBarTrailing) { if !PadLayout.isPhoneSized { padCloseButton } } }" + m.group(2)),
         (re.compile(r"minWidth: InterfaceScale[.]windowLength\(1060, axis: [.]horizontal\)"), "minWidth: 0"),
         # macOS sizes its window to this; a sheet has its own width, and the rest was left empty.
         (re.compile(r"maxWidth: InterfaceScale[.]windowLength\(1060, axis: [.]horizontal\)"), "maxWidth: .infinity"),
@@ -234,10 +260,15 @@ FILE_RULES = {
 """ + m.group(1)),
     ],
     "RootView.swift": [
+        (re.compile(r"width: toolbarMetrics[.]fieldWidth\n"), "width: max(toolbarMetrics.fieldWidth, min(InterfaceScale.metric(320), PadLayout.windowWidth - 2 * toolbarMetrics.trailingInset))\n"),
+        # The Friends page shows these itself (PadFriendsSections).
+        (re.compile(r"            if model[.]isMessageRequestsPresented [{]\n *MessageRequestsToolbarTabs.*?FriendsToolbarSections\(model: model\)\n            [}]\n", re.S), "            ToolbarSpacer(.flexible)\n"),
+        # Pages without a titlebar of their own use the navigation bar's title.
+        (re.compile(r'[.]navigationTitle\(""\)'), '.navigationTitle(usesWorkspaceTitlebar ? "" : conversationToolbarPresentation?.title ?? "")\n            .toolbarTitleDisplayMode(.inline)'),
         # Opaque columns would hide the theme's gradient, leaving only its tinted surfaces.
         (re.compile(r"[.]interfaceScaleRoot\(\)(\n *[.]opacity\(model[.]isSwitchingAccounts [?] 0 : 1\))"),
          lambda m: ".interfaceScaleRoot()\n            .containerBackground(.clear, for: .navigation)" + m.group(1)),
-        (re.compile(r'[.]navigationTitle\(""\)'), lambda m: '.containerBackground(.clear, for: .navigation)\n            ' + m.group(0)),
+        (re.compile(r'[.]navigationTitle\(usesWorkspaceTitlebar'), lambda m: '.containerBackground(.clear, for: .navigation)\n            ' + m.group(0)),
         (re.compile(r"(    @State private var columnVisibility: NavigationSplitViewVisibility = [.]all\n)"),
          lambda m: m.group(1) + "    @State private var padWindowIsNarrow = false\n    @State private var padWindowWidth: CGFloat = 0\n"),
         (re.compile(r"Task [{] await model[.]navigate\(from: link\) [}]"),
@@ -250,9 +281,9 @@ FILE_RULES = {
         (re.compile(r"(                MemberInspectorToolbarButton\(model: model\)\n            [}]\n)(        [}]\n        [.]titlebarButtons\(\))"),
          lambda m: m.group(1) + "            ConversationOverflowToolbarMenu(\n                model: model,\n                pinsChannelID: pinsChannelID,\n                offersThreads: offersThreads,\n                presentsPanels: presentsPanels,\n                gathersEverything: true,\n                privateChannel: selectedPrivateChannel\n            )\n" + m.group(2)),
         (re.compile(r"(private func fullWidthTitlebarActions\([^\n]*-> some View [{]\n)(        HStack\(spacing: ChatChromeMetrics[.]toolbarItemEdgeInset\) [{].*?\n        [}])\n(        [.]titlebarButtons\(\))", re.S),
-         lambda m: m.group(1) + "        ViewThatFits(in: .horizontal) {\n" + m.group(2) + "\n            HStack(spacing: ChatChromeMetrics.toolbarItemEdgeInset) {\n                ConversationOverflowToolbarMenu(model: model, pinsChannelID: thread.id, offersThreads: false, presentsPanels: presentsPanels, gathersEverything: true)\n                ThreadActionsToolbarMenu(model: model, thread: thread, surface: .fullView)\n            }\n        }\n" + m.group(3)),
+         lambda m: m.group(1) + "        ViewThatFits(in: .horizontal) {\n            // On a phone they would leave the title only its icon.\n            if !PadLayout.isPhoneSized {\n" + m.group(2) + "\n            }\n            HStack(spacing: ChatChromeMetrics.toolbarItemEdgeInset) {\n                ConversationOverflowToolbarMenu(model: model, pinsChannelID: thread.id, offersThreads: false, presentsPanels: presentsPanels, gathersEverything: true)\n                ThreadActionsToolbarMenu(model: model, thread: thread, surface: .fullView)\n            }\n        }\n" + m.group(3)),
         (re.compile(r"[.]navigationSplitViewColumnWidth\(\s*min: ChatChromeMetrics[.]serverRailWidth"),
-         lambda m: ".toolbar(removing: .sidebarToggle)\n            .toolbar { ToolbarItem(placement: .topBarTrailing) { if !padWindowIsNarrow || model.selectedChannelID != nil { padSidebarToggle } } }\n            " + m.group(0)),
+         lambda m: "// The keyboard belongs to the conversation; the account control stays at the bottom.\n            .ignoresSafeArea(.keyboard, edges: .bottom)\n            .toolbar(removing: .sidebarToggle)\n            .background { PadSidebarButtonRemoval().frame(width: 0, height: 0) }\n            .toolbar { ToolbarItem(placement: .topBarTrailing) { padSidebarToggle } }\n            " + m.group(0)),
         # A phone's sidebar is the whole screen.
         (re.compile(r"min: (ChatChromeMetrics[.]serverRailWidth [+] InterfaceScale[.]metric\(190\)),\s*ideal: (ChatChromeMetrics[.]serverRailWidth [+] InterfaceScale[.]metric\(230\)),\s*max: (ChatChromeMetrics[.]serverRailWidth [+] InterfaceScale[.]metric\(310\))"),
          lambda m: f"min: padSidebarWidth ?? {m.group(1)},\n                ideal: padSidebarWidth ?? {m.group(2)},\n                max: padSidebarWidth ?? {m.group(3)}"),
@@ -345,11 +376,18 @@ FILE_RULES = {
         (re.compile(r"styleMask[.]contains\([.]fullSizeContentView\) && locationInWindow[.]y > contentLayoutRect[.]maxY"), "locationInWindow.y < UIWindow.ak_toolbarBottomY"),
     ],
     "NativeForumBoardView.swift": [
+        (re.compile(r"(    private func updateTopInset\(\) [{]\n        guard let window else [{] return [}]\n)"), lambda m: m.group(1) + "        contentInset.bottom = ak_homeIndicatorOverlap\n"),
         (re.compile(r"\binteractions\b"), "boardInteractions"),
         (re.compile(r"frameInWindow[.]maxY - window[.]contentLayoutRect[.]maxY"), "UIWindow.ak_toolbarBottomY - frameInWindow.minY"),
     ],
     # A UIScrollView is its own clip view, and vertical-only content has no sideways drift to pin.
     "NativeMessageTimelineView.swift": [
+        # Turning a phone rewraps rows ahead of an update that changes neither the rows nor
+        # the inset, so whether the reader was at the end is what was last reported.
+        (re.compile(r"let wasNearBottom = scrollState\(\)[.]isNearBottom\n"),
+         "let wasNearBottom = lastReportedState?.isNearBottom ?? scrollState().isNearBottom\n"),
+        (re.compile(r"preparation[.]bottomInsetChanged [|][|] \(didMutateItems && !didPrependItems\)"),
+         "preparation.bottomInsetChanged || !didPrependItems"),
         (re.compile(r"/// Keeps the timeline's horizontal scroll position at zero[.].*?final class NativeTimelineClipView: NSClipView [{].*?\n[}]\n", re.S), ""),
         (re.compile(r"\n *// The timeline only scrolls vertically, wherever it is placed[.]\n *scrollView[.]contentView = NativeTimelineClipView\(\)"), ""),
     ],
@@ -361,7 +399,12 @@ FILE_RULES = {
         (re.compile(r"subviews = subviews[.]filter [{] !\([$]0 is ForumBoardAccessibilityProxyView\) [}] [+] ordered"), "for proxy in ordered { addSubview(proxy) }"),
     ],
     "ForumChannelView.swift": [
+        (re.compile(r"[.]ignoresSafeArea\([.]container, edges: [.]top\)"), ".ignoresSafeArea(.container, edges: .vertical)"),
         (re.compile(r"geometry[.]containerSize"), "geometry.container__KEEPSize"),
+        # The tags get their own row; beside the search field a phone leaves them no width.
+        (re.compile(r"/// The forum's search, filter tags.*?(?=private struct ForumBrowseHeader)", re.S), "/// The forum's search, Sort & view and New Post, over its filter tags.\n"),
+        (re.compile(r"(    var body: some View [{]\n)(        HStack\(spacing: InterfaceScale[.]metric\(10\)\) [{]\n)(            // A side chat can leave.*?)            // Each forum's tags.*?[.]id\(channel[.]id\)\n(.*?\n        [}]\n)        [.]padding\([.]horizontal, InterfaceScale[.]metric\(14\)\)\n        [.]frame\(height: InterfaceScale[.]metric\(50\)\)\n", re.S),
+         lambda m: m.group(1) + "        VStack(spacing: 0) {\n" + m.group(2) + re.sub(r" *// [^\n]*\n", "", m.group(3)).replace("maxWidth: InterfaceScale.metric(220)", "maxWidth: InterfaceScale.metric(360)") + "            Spacer(minLength: 0)\n" + m.group(4) + "            .frame(height: InterfaceScale.metric(50))\n            if !channel.availableTags.isEmpty {\n                ForumTagStrip(model: model, channel: channel).id(channel.id)\n            }\n        }\n        .padding(.horizontal, InterfaceScale.metric(14))\n"),
     ],
     "NativeTimelineCodeCopyControl.swift": [
         (re.compile(r"guard let layer else [{] return [}]"), "guard let layer: CALayer = layer else { return }"),
@@ -371,6 +414,7 @@ FILE_RULES = {
     ],
     # A bitmap context's origin is at the bottom, and UIKit draws text for one at the top.
     "MediaViewer.swift": [
+        (re.compile(r"saveToDefaultFolder: [{] save\(item, to: [.]defaultFolder\) [}]"), lambda m: m.group(0) + ",\n            saveToPhotos: item.isPhotoOrVideo ? { save(item, to: .photos) } : nil"),
         # The status bar lies over the window here, and there are no window buttons to clear.
         (re.compile(r"MediaViewerTopChromeMetrics[.](outerPadding|mediaTopInset)"), r"MediaViewerTopChromeMetrics.\1 + PadLayout.windowTopInset"),
         (re.compile(r"horizontalInset: 66"), "horizontalInset: PadLayout.isPhoneSized ? 8 : 66"),
@@ -431,6 +475,7 @@ FILE_RULES = {
          lambda m: m.group(1) + m.group(2) + "NSGraphicsContext.current?.cgContext.translateBy(x: 0, y: cell)\n" + m.group(2) + "NSGraphicsContext.current?.cgContext.scaleBy(x: 1, y: -1)\n" + m.group(2) + "text.draw(at: CGPoint(x: (cell - size.width) / 2, y: (cell - size.height) / 2 - 1))"),
     ],
     "NativeTimelineCanvasPointerInput.swift": [
+        (re.compile(r"NSEvent[.]mouseLocation"), "NSEvent.hoverLocation"),
         (re.compile(r"(    override func mouseMoved\(with event: NSEvent\) [{]\n)"),
          lambda m: m.group(1) + "        padGIFStar.pointerMoved(to: convert(event.locationInWindow, from: nil))\n"),
         (re.compile(r"(    override func mouseExited\(with event: NSEvent\) [{]\n)"),
@@ -521,6 +566,15 @@ FILE_RULES = {
         let minX = isTrailing ? bounds.maxX - content.sizeThatFits(proposal).width : bounds.minX
         content.place(at: CGPoint(x: minX, y: bounds.midY), anchor: .leading, proposal: proposal)
 """),
+        # Beside a phone's open search field there is room for the title only.
+        (re.compile(r"let actionsLimit = max\(0, (width - inset [*] 3 - InterfaceScale[.]metric\(96\))\)"),
+         lambda m: f"let actionsLimit = width < InterfaceScale.metric(140) ? 0 : max(0, {m.group(1)})"),
+        (re.compile(r"island[.]container[.]isHidden = alpha < 0[.]01"), "island.container.isHidden = alpha < 0.01 || actionsLimit == 0"),
+        # Actions that gathered into their overflow menu leave the rest of their width to the title.
+        (re.compile(r"    var size = CGSize[.]zero\n"), lambda m: m.group(0) + "    /// The width the content took of the frame it was given.\n    var fittedWidth: CGFloat = .infinity\n"),
+        (re.compile(r"guard ideal != measurement[.]size else [{] return [}]\n"),
+         "let fitted = isTrailing ? content.sizeThatFits(proposal).width : .infinity\n        guard ideal != measurement.size || fitted != measurement.fittedWidth else { return }\n        measurement.fittedWidth = fitted\n"),
+        (re.compile(r"let actionsWidth = min\(views[.]actions[.]size[.]width, actionsLimit\)"), "let actionsWidth = min(views.actions.size.width, actionsLimit, views.actions.measurement.fittedWidth)"),
         # In a narrow workspace a side chat covers the conversation rather than narrowing it.
         (re.compile(r"visibleMaxX = min\(span[.]upperBound, fullWidth[?][.]minX [?][?] [.]infinity\)"),
          lambda m: "let padCover = PadLayout.isNarrow(span.upperBound - span.lowerBound)\n                    ? geometry.columns.lazy.filter { $0.id.hasPrefix(\"side-\") }.map(\\.minX).min() : nil\n                visibleMaxX = min(span.upperBound, fullWidth?.minX ?? .infinity, padCover ?? .infinity)"),
@@ -550,7 +604,7 @@ FILE_RULES = {
         (re.compile(r"\n *// The toolbar re-hosts its search field, in fresh glass, whenever.*?for name in \[NSToolbar[^\n]*[{].*?\n        [}]\n", re.S), "\n"),
         (re.compile(r"    @objc private func toolbarItemsDidChange\(.*?\n    [}]\n", re.S), ""),
         (re.compile(r"private var measuredLeadingControlsMaxX: CGFloat [{].*?\n    [}]\n", re.S),
-         "private var measuredLeadingControlsMaxX: CGFloat { 120 }\n"),
+         "private var measuredLeadingControlsMaxX: CGFloat { PadLayout.isPhoneSized ? 70 : 120 }\n"),
         (re.compile(r"private var searchItemView: NSView[?] [{].*?\n    [}]\n", re.S), "private var searchItemView: NSView? { nil }\n"),
         (re.compile(r"private var searchFieldMinX: CGFloat[?] [{].*?\n    [}]\n", re.S),
          """private var searchFieldMinX: CGFloat? {
@@ -561,6 +615,8 @@ FILE_RULES = {
         (re.compile(r"translatesAutoresizingMaskIntoConstraints = false"), "translatesAutoresizingMaskIntoConstraints = true"),
     ],
     "WindowModalOverlay.swift": [
+        # UIKit has no resize(withOldSuperviewSize:) to call when the window turns.
+        (re.compile(r"        self[.]frame = frame\n"), "        self.frame = frame\n        autoresizingMask = [.flexibleWidth, .flexibleHeight]\n"),
         (re.compile(r"override func resize\(withOldSuperviewSize"), "func resize(withOldSuperviewSize"),
     ],
     # iPadOS has no static code API and no way to run a downloaded app.
@@ -578,6 +634,16 @@ FILE_RULES = {
     ],
     "MemberInspectorView.swift": [
         (re.compile(r"[.]ignoresSafeArea\([.]container, edges: [.]top\)"), ".ignoresSafeArea(.container, edges: .vertical)"),
+    ],
+    # Messages run beneath the home indicator, with room for it after the newest one.
+    "MessageTimelineView.swift": [
+        (re.compile(r"[.]ignoresSafeArea\([.]container, edges: [.]top\)"), ".ignoresSafeArea(.container, edges: .vertical)"),
+        *PAD_TIMELINE_INSETS,
+    ],
+    "ThreadConversationView.swift": PAD_TIMELINE_INSETS,
+    "GuildResourceConversationView.swift": [
+        (re.compile(r"[.]ignoresSafeArea\([.]container, edges: [.]top\)"), ".ignoresSafeArea(.container, edges: .vertical)"),
+        (re.compile(r"bottomContentInset: 24"), "bottomContentInset: 24 + PadLayout.homeIndicatorHeight"),
     ],
     "SideConversationPane.swift": [
         (re.compile(r"[.]ignoresSafeArea\([.]container, edges: [.]top\)"), ".ignoresSafeArea(.container, edges: .vertical)"),
@@ -653,10 +719,53 @@ FILE_RULES = {
     "MediaViewerActions.swift": [
         (re.compile(r"static func openInBrowser\(_ url: URL\) [{].*?\n    [}]\n", re.S),
          "static func openInBrowser(_ url: URL) {\n        NSWorkspace.shared.open(url)\n    }\n"),
+        (re.compile(r"    case saveAs\n    case defaultFolder\n"), lambda m: m.group(0) + "    case photos\n"),
+        (re.compile(r"        guard item[.]canSave else [{] return nil [}]\n"), lambda m: m.group(0) + "        if saveDestination == .photos { return try await PadPhotos.save(item) }\n"),
+        (re.compile(r"        case [.]saveAs:\n"), lambda m: "        case .photos:\n            return nil\n" + m.group(0)),
+        (re.compile(r"let response = panel[.]runModal\(\)"), "let response = await panel.begin()"),
+    ],
+    # Fields side by side in a column too narrow for their text go under each other.
+    "NativeTimelineEmbedLayout.swift": [
+        (re.compile(r"        let rows = fieldRows\(fields\)\n"), """        let rows = fieldRows(fields).flatMap { row -> [[PreparedField]] in
+            let columnWidth = (width - spacing * CGFloat(row.count - 1)) / CGFloat(row.count)
+            guard row.count > 1, columnWidth < InterfaceScale.metric(160) else { return [row] }
+            let widest = row.map { max(idealWidth($0.name), idealWidth($0.value)) }.max() ?? 0
+            return widest > columnWidth ? row.map { [$0] } : [row]
+        }
+"""),
+    ],
+    # Photos and videos belong in the photo library; the default folder appears once one is chosen.
+    "MediaSaveMenu.swift": [
+        (re.compile(r"    let saveToDefaultFolder: \(\) -> Void\n"), lambda m: m.group(0) + "    var saveToPhotos: (() -> Void)?\n"),
+        (re.compile(r"        menu[.]autoenablesItems = false\n"), lambda m: m.group(0) + """        if let saveToPhotos = actions.saveToPhotos {
+            menu.addItem(ContextMenuItemSupport.item("Save to Photos", systemImage: "photo.badge.arrow.down", action: saveToPhotos))
+        }
+"""),
+        (re.compile(r"Save As…"), "Save to Files…"),
+        (re.compile(r"        menu[.]addItem\(folderItem\)"), "        if defaultFolderName != nil { menu.addItem(folderItem) }"),
+    ],
+    "SakuraCordCommands.swift": [
+        (re.compile(r"    /// Files natively with the signed-in account.*?\n    [}]\n\n", re.S), ""),
+        (re.compile(r'            Button\("Report a Bug…"\).*?trackerURL\)\n            [}]\n', re.S), '            Button("SakuraCord for iPhone and iPad") { PadLinks.openProject() }\n'),
+    ],
+    # Reports go to the macOS project's tracker, which does not cover this build.
+    "AppModelIssueReports.swift": [
+        (re.compile(r"        issueReports[.]present\(kind\)\n"), "        PadLinks.openProject()\n"),
+    ],
+    "AboutSettingsServices.swift": [
+        (re.compile(r'"https://github[.]com/SakuraCordApp/SakuraCord"'), '"https://github.com/domainus/SakuraCord"'),
+    ],
+    "ApplicationCommandComposerModel.swift": [
+        (re.compile(r"static let commands = \[\n.*?\n    \]\n", re.S), "static let commands: [ApplicationCommand] = []\n"),
+        (re.compile(r"private\(set\) var applications = \[SakuraCordBuiltInCommands[.]application\]"), "private(set) var applications: [ApplicationCommandApplication] = []"),
+        (re.compile(r"        applications = \[SakuraCordBuiltInCommands[.]application\]"), "        applications = []"),
+        (re.compile(r"\[\s*ApplicationCommandPickerSource\(\s*application: SakuraCordBuiltInCommands[.]application, commands: SakuraCordBuiltInCommands[.]commands\s*\)\s*\]"), "[]"),
+        (re.compile(r"        sources[.]append\(ApplicationCommandPickerSource\(\s*application: SakuraCordBuiltInCommands[.]application, commands: SakuraCordBuiltInCommands[.]commands\s*\)\)\n"), ""),
     ],
     # A UIControl keeps its touches, so the press arrives as a control event, and the
     # point below the button is a positive y in UIKit's top-left coordinates.
     "MediaViewerMoreMenuButton.swift": [
+        (re.compile(r'button[.]toolTip = "More"\n'), lambda m: m.group(0) + "        button.tintColor = .white\n"),
         (re.compile(r"( *)button[.]action = #selector\(Coordinator[.]showMenu\(_:\)\)"),
          r"\g<0>\n\g<1>button.addTarget(context.coordinator, action: #selector(Coordinator.showMenu(_:)), for: .touchUpInside)"),
         (re.compile(r"makeMenu\(\)[.]popUp\(\s*positioning: nil,\s*at: NSPoint\(x: 0, y: -4\),\s*in: sender\s*\)"),
@@ -664,6 +773,7 @@ FILE_RULES = {
         (re.compile(r"    override func mouseDown\(with event: NSEvent\) [{].*?\n    [}]\n\n    override func rightMouseDown\(with event: NSEvent\) [{] mouseDown\(with: event\) [}]\n", re.S), ""),
     ],
     "SoftwareUpdatesSettingsPage.swift": [
+        (re.compile(r"                Section [{]\n *if let buildID = updateController[.]installedPullRequestBuildID.*?(?=            [}]\n            [.]navigationDestination)", re.S), ""),
         (re.compile(r"(SettingsPageForm\(page: [.]softwareUpdates, state: state\) [{]\n)"),
          lambda m: m.group(1) + """                Section {
                     Label {
@@ -746,7 +856,9 @@ FILE_RULES = {
         (re.compile(r"try device[.]makeDefaultLibrary\(bundle: [.]module\)"), "try device.makeLibrary(source: SakuraMetalSources.welcomePetals, options: nil)"),
     ],
     "SettingsSidebar.swift": [
-        (re.compile(r"List\(selection: [$]selection\) [{]"), "List(selection: Binding<SettingsPageID?>(get: { selection }, set: { if let value = $0 { selection = value } })) {"),
+        (re.compile(r"List\(selection: [$]selection\) [{]"), "List(selection: Binding<SettingsPageID?>(get: { PadLayout.isPhoneSized ? nil : selection }, set: { if let value = $0 { selection = value; padPageChosen() } })) {"),
+        (re.compile(r"(    let onSearchResultActivated: \(\) -> Void\n)(    @State private var selection)"),
+         lambda m: m.group(1) + "    let padPageChosen: () -> Void\n" + m.group(2)),
     ],
     "NativeTimelineSendTransition.swift": [
         (re.compile(r"((?:[lL]ayer|Canvas[.]layer)[?]?[.]contents = )(?!nil)([^\n]+)"), lambda m: f"{m.group(1)}nsLayerContents({m.group(2)})"),
@@ -764,6 +876,8 @@ FILE_RULES = {
         (re.compile(r"textContainer[?][.](maximumNumberOfLines|lineBreakMode)"), lambda m: f"textContainer__KEEP?.{m.group(1)}"),
     ],
     "GIFPickerNativeGrid.swift": [
+        # Set on hover only; a layer's border starts out black.
+        (re.compile(r"(        layer[?]?[.]borderWidth = )1(\n        addSubview)"), r"\g<1>0\2"),
         (re.compile(r"max\(contentSize[.](width|height), layoutSize"), lambda m: f"max(nsContentSize.{m.group(1)}, layoutSize"),
         (re.compile(r"((?:[lL]ayer|Canvas[.]layer)[?]?[.]contents = )(?!nil)([^\n]+)"), lambda m: f"{m.group(1)}nsLayerContents({m.group(2)})"),
     ],
@@ -779,13 +893,15 @@ FILE_RULES = {
          r"\1            if isPresented, !PadHardwareKeyboard.focusesFields { isFocused = false }\n"),
     ],
     "EmojiPickerView.swift": [
+        # The on-screen keyboard would cover half the emoji.
+        (re.compile(r"searchIsFocused = true"), "searchIsFocused = PadHardwareKeyboard.focusesFields"),
         (re.compile(r"static let columns = 9"), "@MainActor static var columns: Int { max(5, Int(9 * ChatChromeMetrics.emojiPickerWidth / InterfaceScale.metric(520))) }"),
         (re.compile(r"static let itemsPerRow = EmojiPickerGridMetrics[.]columns"), "@MainActor static var itemsPerRow: Int { EmojiPickerGridMetrics.columns }"),
         PICKER_FRAME,
     ],
     # The chat would hide the call in a window with room for only one of them.
     "AppModelSideConversations.swift": [
-        (re.compile(r"if selectedChannel[?][.]kind == [.]voice, let selectedChannelID [{]"), "if selectedChannel?.kind == .voice, !PadLayout.isPhoneSized, let selectedChannelID {"),
+        (re.compile(r"if selectedChannel[?][.]kind == [.]voice, let selectedChannelID [{]"), "if selectedChannel?.kind == .voice, PadLayout.windowWidth > 1100, let selectedChannelID {"),
     ],
     # Where even the untitled buttons don't fit, they scroll and Leave stays in reach.
     "VoiceControlBar.swift": [
@@ -822,6 +938,8 @@ FILE_RULES = {
         (re.compile(r"(focusRequestIsScheduled = true\s*)Task [{] @MainActor \[weak self\] in"), lambda m: f"{m.group(1)}Task<Void, Never> {{ @MainActor [weak self] in"),
     ],
     "NativeTimelineMessageMenu.swift": [
+        (re.compile(r"(self[?][.]saveMedia\(item, to: [.]defaultFolder\)\n                [}])"),
+         lambda m: m.group(1) + ",\n                saveToPhotos: item.isPhotoOrVideo ? { [weak self] in self?.saveMedia(item, to: .photos) } : nil"),
         (re.compile(r"(    override func menu\(for event: NSEvent\) -> NSMenu[?] [{])"), lambda m: """    override func contextMenuPreview(at point: CGPoint) -> UIView? {
         guard let index = rowIndex(at: point.y), layouts.indices.contains(index),
               case .message = items[index]
@@ -879,8 +997,105 @@ FILE_RULES = {
         (re.compile(r"guard let view = responder as[?] NSView else [{] return false [}]"),
          "if responder is UITextField { return true }\n        guard let view = responder as? NSView else { return false }"),
     ],
+    # PadSettings lists what only a Mac has; its controls go from their pages here too.
+    "SettingsCatalog.swift": [
+        (re.compile(r"pages: SettingsCatalog[.]foundationPages,\n( *)controls: SettingsCatalog[.]foundationControls"),
+         lambda m: "pages: SettingsCatalog.foundationPages.filter { !PadSettings.hiddenPages.contains($0.id) },\n" + m.group(1) + "controls: SettingsCatalog.foundationControls.filter(PadSettings.offers)"),
+    ],
+    "GeneralSettingsPage.swift": [
+        (re.compile(r"            Section [{]\n *Toggle\(\"Confirm quitting.*?header: [{].*?\n            [}]\n", re.S), ""),
+        (re.compile(r"            Toggle\(\n *\"Open at login\".*?(?=            Picker\(\"Launch destination\")", re.S), ""),
+    ],
+    "AppearanceSettingsPage.swift": [
+        (re.compile(r"                LabeledContent\(\"Window Opacity\"\) [{].*?settingsControlAnchor\([.]windowOpacity, state: state\)\n\n", re.S), ""),
+    ],
+    "StorageDownloadsSettingsPage.swift": [
+        (re.compile(r"            Toggle\(\n *\"Reveal completed downloads in Finder\".*?revealCompletedDownloads, state: state\)\n", re.S), ""),
+    ],
+    "NotificationsSettingsPage.swift": [
+        (re.compile(r'"Desktop notifications"'), '"Notifications"'),
+        (re.compile(r'"Dock badge"'), '"App icon badge"'),
+    ],
+    "SettingsCatalog+Notifications.swift": [
+        (re.compile(r'"Desktop notifications"'), '"Notifications"'),
+        (re.compile(r'"Dock badge"'), '"App icon badge"'),
+    ],
+    "DiagnosticsSettingsServices.swift": [
+        (re.compile(r'"Desktop notifications while'), '"Notifications while'),
+    ],
+    "DiagnosticsSettingsPage.swift": [
+        (re.compile(r'Text\("macOS (\\[(]summary[.]system[.]macOSVersion\))"\)'), lambda m: f'Text(verbatim: "\\(PadSettings.systemName) {m.group(1)}")'),
+        (re.compile(r'Text\("Mac"\)'), 'Text(verbatim: "Device")'),
+    ],
+    "SoftwareUpdateOverviewSection.swift": [
+        (re.compile(r"                Button\(\"Check Now…\"\) [{].*?checkForUpdatesControlID, state: state\)\n", re.S), ""),
+        (re.compile(r'Text\("Updates · [^\n]*"\)'), 'Text(verbatim: "Version")'),
+    ],
+    "VoiceAudioSettingsSection.swift": [
+        (re.compile(r"[.]frame\(width: InterfaceScale[.]metric\(520\), height: InterfaceScale[.]metric\(16\)\)"),
+         ".frame(maxWidth: InterfaceScale.metric(520))\n        .frame(height: InterfaceScale.metric(16))"),
+        (re.compile(r"(( *)[.]buttonStyle\([.]bordered\)\n)( *[.]disabled\(model[.]activeVoiceChannel != nil\))"), lambda m: f"{m.group(1)}{m.group(2)}.fixedSize()\n{m.group(3)}"),
+    ],
+    "GradientThemeEditor.swift": [
+        # Too narrow for the dials beside the wheel, or the buttons beside the title.
+        (re.compile(r"(            HStack\(alignment: [.]center, spacing: 0\) [{]\n)( *CircularThemeControl\(.*?[.]settingsControlAnchor\([.]themeBrightness\)\n)( *GradientHuePicker\(.*?\n                    \)\n)( *CircularThemeControl\(.*?[.]settingsControlAnchor\([.]themeSaturation\)\n)            [}]\n", re.S),
+         lambda m: "            ViewThatFits(in: .horizontal) {\n" + m.group(1) + m.group(2) + m.group(3) + m.group(4) + "            }\n            VStack(spacing: InterfaceScale.metric(20)) {\n" + m.group(3) + "            HStack {\n" + m.group(2) + m.group(4) + "            }\n            }\n            }\n"),
+        (re.compile(r"(        HStack\(alignment: [.]center\) [{]\n)( *VStack\(alignment: [.]leading, spacing: InterfaceScale[.]metric\(3\)\) [{].*?\n            [}]\n)( *Spacer\([^\n]*\n)( *HStack\(spacing: InterfaceScale[.]metric\(8\)\) [{].*?\n            [}]\n)        [}]\n", re.S),
+         lambda m: "        ViewThatFits(in: .horizontal) {\n" + m.group(1) + m.group(2) + m.group(3) + m.group(4) + "        }\n        VStack(alignment: .leading, spacing: InterfaceScale.metric(12)) {\n" + m.group(2) + m.group(4) + "        }\n        }\n"),
+    ],
+    "MediaViewerControls.swift": [
+        (re.compile(r"(format: [.]dateTime[.]day\(\)[^\n]*\n( *)\)\n)"), lambda m: m.group(1) + m.group(2) + ".lineLimit(1)\n"),
+    ],
+    "FriendsView.swift": [
+        (re.compile(r"        Group [{]\n(            if model[.]isMessageRequestsPresented.*?\n            [}]\n)        [}]\n", re.S),
+         lambda m: "        VStack(spacing: 0) {\n            PadFriendsSections(model: model)\n            Group {\n" + m.group(1) + "            }\n            .frame(maxHeight: .infinity)\n        }\n"),
+        (re.compile(r"[.]ignoresSafeArea\([.]container, edges: [.]top\)"), ".ignoresSafeArea(.container, edges: .bottom)"),
+        (re.compile(r"private (struct FriendRowControls)"), lambda m: m.group(1)),
+        (re.compile(r"(        let query = model[.]friendsSearchText\n)(        NativeMemberListView\(.*?contentIdentity: [^\n]*\n        \)\n)", re.S),
+         lambda m: m.group(1) + "        Group {\n            if model.friendsSection == .pending {\n                PadFriendRequests(model: model, sections: projection.displaySections) { selectMember($0) }\n            } else {\n" + re.sub(r"selectMember: [{] member in\n.*?\n            [}],", "selectMember: { selectMember($0) },", m.group(2), count=1, flags=re.S) + "            }\n        }\n"),
+        (re.compile(r"(private struct FriendsListView: View [{]\n    let model: AppModel\n)"), lambda m: m.group(1) + """
+    private func selectMember(_ member: Member) {
+        guard let row = model.friends.row(for: member.id) else { return }
+        if row.relationship.type == .friend {
+            model.openDirectMessage(with: row.user)
+        } else if row.relationship.type == .incomingRequest, row.relationship.note != nil,
+                  !model.friends.revealedRequestIDs.contains(row.id) {
+            model.friends.revealRequest(row.id)
+        } else { model.showFriendProfile(row) }
+    }
+"""),
+    ],
+    # PadProfileColumns.swift stacks the columns on a phone.
+    "ProfileExpandedSurface.swift": [
+        (re.compile(r"/// Propose each column's real width.*?private struct ProfileExpandedColumns: Layout [{].*?\n[}]\n", re.S), ""),
+    ],
+    "ExpandedProfileView.swift": [
+        # Over the whole profile, as its widgets are not always at the top.
+        (re.compile(r"(                [.]clipped\(\)\n)(                [.]overlay\(alignment: [.]topTrailing\) [{].*?\n                [}]\n)(        [}]\)\n)", re.S),
+         lambda m: m.group(1) + m.group(3) + m.group(2)),
+    ],
+    "MemberProfilePopover.swift": [
+        (re.compile(r"[.]frame\(width: Self[.]preferredWidth, height: maximumPopoverHeight, alignment: [.]top\)"), ".frame(width: Self.preferredWidth).frame(maxHeight: maximumPopoverHeight, alignment: .top)"),
+    ],
 }
 
+
+# What a Mac calls something, and what it is here.
+WORDING = [
+    ("on this Mac", "on this device"),
+    ("in Finder", "in Files"),
+    ("No folder selected", "In the Files app, under SakuraCord"),
+    ("Right-click any", "Touch and hold any"),
+    ("macOS authorization", "system authorization"),
+    ("Denied by macOS", "Denied in Settings"),
+    ("macOS notification permissions", "System notification permissions"),
+    ("voice message — click to start", "voice message — tap to start"),
+    ("from macOS Keychain", "from the Keychain"),
+    ("if macOS asks", "if asked"),
+    ("reserved by the macOS application menu", "reserved by the system"),
+    # Only Documents appears in the Files app, and a Downloads folder does not exist.
+    ("URL.downloadsDirectory", "URL.documentsDirectory"),
+]
 
 # File rules that changed nothing: upstream moved the code they rewrite.
 UNMATCHED: list[str] = []
@@ -888,6 +1103,8 @@ UNMATCHED: list[str] = []
 
 def transform(text: str, name: str = "") -> str:
     text = REMOVED_IMPORTS.sub("", text.replace("\r\n", "\n"))
+    if name.startswith("SettingsCatalog+"):
+        text = text.replace("macOS", "iOS").replace("on this Mac", "on this device")
     for pattern, replacement in FILE_RULES.get(name, []):
         text, count = pattern.subn(replacement, text)
         if not count:
@@ -895,6 +1112,8 @@ def transform(text: str, name: str = "") -> str:
     for pattern, replacement in RULES:
         text = pattern.sub(replacement, text)
     text = text.replace("__KEEP", "")
+    for old, new in WORDING:
+        text = text.replace(old, new)
     # SwiftUI re-exports AppKit on macOS, so files may rely on it implicitly.
     return "import AppKitShim\n" + text
 

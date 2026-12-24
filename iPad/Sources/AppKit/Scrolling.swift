@@ -68,10 +68,15 @@ open class NSScrollView: UIScrollView, UIScrollViewDelegate, @unchecked Sendable
         syncContentSize()
     }
 
+    public var ak_homeIndicatorOverlap: CGFloat {
+        guard let window else { return 0 }
+        return max(0, convert(bounds, to: nil).maxY - window.bounds.maxY + window.safeAreaInsets.bottom)
+    }
+
     private func insetForBars() {
-        guard let window else { return }
+        guard window != nil else { return }
         let frame = convert(bounds, to: nil)
-        let bottom = max(0, frame.maxY - window.bounds.maxY + window.safeAreaInsets.bottom)
+        let bottom = ak_homeIndicatorOverlap
         if abs(contentInset.bottom - bottom) > 0.5 { contentInset.bottom = bottom }
         let top = max(0, UIWindow.ak_toolbarBottomY - frame.minY)
         guard abs(contentInset.top - top) > 0.5 else { return }

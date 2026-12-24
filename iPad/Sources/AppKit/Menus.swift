@@ -84,6 +84,11 @@ public final class NSMenuItem: NSObject {
         if !isEnabled || (self.action == nil) {
             action.attributes.insert(.disabled)
         }
+        // The Mac app marks a destructive item with a red title; UIKit draws titles itself.
+        if let title = attributedTitle, title.length > 0,
+           title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor == .systemRed {
+            action.attributes.insert(.destructive)
+        }
         return action
     }
 }
@@ -191,10 +196,11 @@ private final class MenuPresenter: NSObject, UIContextMenuInteractionDelegate {
     /// Left to itself, UIKit lifts the whole view the interaction is on.
     private lazy var targetedPreview: UITargetedPreview? = {
         guard let view else { return nil }
-        let preview = (liftsContent ? view.contextMenuPreview(at: location) : nil)
-            ?? UIView(frame: CGRect(origin: location, size: CGSize(width: 1, height: 1)))
+        let content = liftsContent ? view.contextMenuPreview(at: location) : nil
+        let preview = content ?? UIView(frame: CGRect(origin: location, size: CGSize(width: 1, height: 1)))
         let parameters = UIPreviewParameters()
-        parameters.backgroundColor = .clear
+        // Opaque, or lifted text prints over the text it came from.
+        parameters.backgroundColor = content == nil ? .clear : .systemBackground
         return UITargetedPreview(
             view: preview,
             parameters: parameters,
@@ -217,6 +223,12 @@ private final class MenuPresenter: NSObject, UIContextMenuInteractionDelegate {
             active.replacement = { present(menu, at: location, in: view, liftsContent: liftsContent) }
             if !active.isEnding { active.interaction?.dismissMenu() }
             active.replaceIfNeverDismissed()
+            return
+        }
+        // UIKit presents only from within a view controller. The app's modals are laid
+        // straight over the window, so their menus come from the window's own.
+        if !view.ak_isInViewController, let root = view.window?.rootViewController?.view {
+            present(menu, at: root.convert(location, from: view), in: root, liftsContent: false)
             return
         }
         let presenter = MenuPresenter(menu: menu, view: view, location: location, liftsContent: liftsContent)
@@ -298,5 +310,16 @@ private final class MenuPresenter: NSObject, UIContextMenuInteractionDelegate {
             if let replacement { DispatchQueue.main.async(execute: replacement) }
         }
         if let animator { animator.addCompletion(finish) } else { finish() }
+    }
+}
+
+private extension UIView {
+    var ak_isInViewController: Bool {
+        var responder: UIResponder? = self
+        while let current = responder, !(current is UIWindow) {
+            if current is UIViewController { return true }
+            responder = current.next
+        }
+        return false
     }
 }

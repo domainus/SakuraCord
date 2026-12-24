@@ -9,6 +9,13 @@ enum DiscordTimestampFormatter {
         locale: Locale, timeZone: TimeZone
     ) -> String {
         if style == .relative { return relative(date, to: now, locale: locale, timeZone: timeZone) }
+        #if os(iOS)
+        // The full style, as one unbreakable label, is wider than a message on a phone.
+        if style == .fullDateShortTime {
+            return Date.FormatStyle(locale: locale, timeZone: timeZone)
+                .weekday(.abbreviated).month(.abbreviated).day().year().hour().minute().format(date)
+        }
+        #endif
         let parts: (Date.FormatStyle.DateStyle, Date.FormatStyle.TimeStyle) = switch style {
         case .shortTime: (.omitted, .shortened)
         case .mediumTime: (.omitted, .standard)

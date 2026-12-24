@@ -31,6 +31,7 @@ final class PadLayout {
     static var windowWidth: CGFloat { NSApplication.shared.keyWindow?.bounds.width ?? UIScreen.main.bounds.width }
 
     static var isPhoneSized: Bool { windowWidth < 600 }
+    static var homeIndicatorHeight: CGFloat { NSApplication.shared.keyWindow?.safeAreaInsets.bottom ?? 0 }
     static var windowTopInset: CGFloat { NSApplication.shared.keyWindow?.safeAreaInsets.top ?? 0 }
 
     /// A workspace with too little room for the member list beside its conversation.
@@ -87,4 +88,45 @@ struct PadConversationFollower: ViewModifier {
                 if sameGuild, channelID != nil { opened() }
             }
     }
+}
+
+/// Reports how far the view behind it can reach beneath the home indicator: not at all over a keyboard.
+struct PadHomeIndicatorReader: View {
+    @Binding var overlap: CGFloat
+    @State private var height: CGFloat = 0
+    @State private var extendedHeight: CGFloat = 0
+
+    var body: some View {
+        Color.clear
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0; report() }
+            .background {
+                Color.clear
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { extendedHeight = $0; report() }
+                    .ignoresSafeArea(.container, edges: .bottom)
+            }
+    }
+
+    private func report() {
+        guard height > 0, extendedHeight > 0 else { return }
+        let value = max(0, extendedHeight - height)
+        if abs(value - overlap) > 0.5 { overlap = value }
+    }
+}
+
+/// `toolbar(removing: .sidebarToggle)` sometimes loses to the split view adding its own
+/// button after launch, beside the app's.
+struct PadSidebarButtonRemoval: UIViewRepresentable {
+    final class Probe: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var responder: UIResponder? = self
+            while let current = responder {
+                (current as? UISplitViewController)?.displayModeButtonVisibility = .never
+                responder = current.next
+            }
+        }
+    }
+
+    func makeUIView(context _: Context) -> Probe { Probe() }
+    func updateUIView(_: Probe, context _: Context) {}
 }
