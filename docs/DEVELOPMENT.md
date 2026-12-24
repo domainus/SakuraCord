@@ -294,16 +294,24 @@ and sends finished frames to the app over a loopback socket
 (`MediaPipeline/ScreenShareBroadcast.swift`). Re-signing the app without its
 extension disables Share Screen. Updates and plugins remain macOS-only.
 
-To release a version, run the **iOS release** workflow with its number:
+The app's own sources compile in the Xcode target, not in `iPad/Package.swift`:
+Xcode compiles package targets as one unit in Release, which puts a target this
+large on a single core.
+
+To release a version, commit and push, then run:
 
 ```sh
-gh workflow run ios-release.yml -f version=0.2.0 -f notes="What changed"
+iPad/release.sh 0.2.0 "What changed"
 ```
 
-It builds an unsigned IPA, publishes it as release `ios-v0.2.0`, and redeploys the
-install page and `apps.json`, the source that AltStore, SideStore, Feather and
-FlareStore read. `iPad/tools/make_source.py` lists every published `ios-v*` release
-that has an IPA, so editing or deleting a release updates the source too.
+It builds an unsigned IPA and publishes it as release `ios-v0.2.0`. Only changed
+files compile again. Without a Mac, `gh workflow run ios-release.yml -f version=0.2.0
+-f notes="What changed"` runs the same script on GitHub, from scratch.
+
+Every published, edited or deleted release makes the **iOS release** workflow
+redeploy the install page and `apps.json`, the source that AltStore, SideStore,
+Feather and FlareStore read. `iPad/tools/make_source.py` lists every published
+`ios-v*` release that has an IPA.
 
 ### Profiling command pickers
 

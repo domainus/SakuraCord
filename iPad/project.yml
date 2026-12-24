@@ -1,4 +1,4 @@
-# Xcode packaging for the iOS and iPadOS app. Code and dependencies come from Package.swift.
+# The iOS and iPadOS app. Its libraries are packages; its own sources compile here (see Package.swift).
 name: SakuraCordPad
 options:
   bundleIdPrefix: dev.sakuracord
@@ -6,6 +6,14 @@ options:
     iOS: "27.0"
 packages:
   SakuraCordPad: {path: .}
+  SakuraCordModels: {path: ../Packages/SakuraCordModels}
+  DiscordProtocol: {path: ../Packages/DiscordProtocol}
+  SakuraCordPersistence: {path: ../Packages/SakuraCordPersistence}
+  MessageRendering: {path: ../Packages/MessageRendering}
+  MediaPipeline: {path: ../Packages/MediaPipeline}
+  SakuraCordPluginSDK: {path: ../Packages/SakuraCordPluginSDK}
+  Lottie: {url: "https://github.com/airbnb/lottie-ios.git", exactVersion: 4.6.1}
+  HCaptcha: {url: "https://github.com/llsc12/hcaptcha", revision: 29de12bd290c5cc9c61b3e3c15fe9a9d21449465}
 settings:
   base:
     SWIFT_VERSION: 6
@@ -21,18 +29,29 @@ targets:
     type: application
     platform: iOS
     sources:
-      - path: XcodeApp
+      - path: Sources/SakuraCord
       - path: "../App/Packaging/SakuraCord.icon"
         buildPhase: resources
     dependencies:
-      - package: SakuraCordPad
-        product: SakuraCordPad
+      - {package: SakuraCordPad, product: AppKitShim}
+      - package: SakuraCordModels
+      - package: DiscordProtocol
+      - package: SakuraCordPersistence
+      - package: MessageRendering
+      - package: MediaPipeline
+      - package: SakuraCordPluginSDK
+      - package: Lottie
+      - package: HCaptcha
       - target: SakuraCordBroadcastExtension
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SAKURACORD_BUNDLE_ID)
         INFOPLIST_FILE: Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: SakuraCord
+        PRODUCT_MODULE_NAME: SakuraCordPad
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        # Optimises files in parallel, and only the changed ones when rebuilding.
+        SWIFT_COMPILATION_MODE: singlefile
   SakuraCordBroadcastExtension:
     type: app-extension
     platform: iOS

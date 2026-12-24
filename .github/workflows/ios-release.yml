@@ -1,7 +1,8 @@
 name: iOS release
 
-# Builds and publishes a version, then redeploys the install page and the AltStore
-# source from the published releases. A release changed by hand redeploys them too.
+# Redeploys the install page and the AltStore source whenever a release changes.
+# iPad/release.sh on a Mac is the quick way to publish one; a manual run with a
+# version does the same here, from scratch.
 on:
   workflow_dispatch:
     inputs:
@@ -26,26 +27,15 @@ jobs:
     runs-on: xcode-27
     permissions:
       contents: write
-    env:
-      VERSION: ${{ inputs.version }}
-      NOTES: ${{ inputs.notes }}
-      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Check the version
-        run: '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Use a version such as 0.2.0"; exit 1; }'
       - uses: actions/checkout@v7
       - run: command -v xcodegen || brew install xcodegen
-      - name: Build an unsigned IPA
-        run: |
-          iPad/build-xcode.sh device -configuration Release CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$VERSION"
-          mkdir -p "$RUNNER_TEMP/ipa/Payload"
-          ditto iPad/.build/xcode/Build/Products/Release-iphoneos/SakuraCord.app "$RUNNER_TEMP/ipa/Payload/SakuraCord.app"
-          test "$(plutil -extract CFBundleVersion raw "$RUNNER_TEMP/ipa/Payload/SakuraCord.app/Info.plist")" = "$VERSION"
-          cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/SakuraCord-$VERSION.ipa" Payload
-      - name: Publish the release
-        run: |
-          gh release create "ios-v$VERSION" "$RUNNER_TEMP/SakuraCord-$VERSION.ipa" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "SakuraCord $VERSION for iPhone and iPad" --notes "${NOTES:-SakuraCord $VERSION}"
+      - name: Build and publish
+        env:
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+          GH_TOKEN: ${{ github.token }}
+        run: iPad/release.sh "$VERSION" "$NOTES"
 
   source:
     needs: build

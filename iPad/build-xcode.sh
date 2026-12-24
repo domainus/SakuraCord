@@ -5,6 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 python3 tools/sync_sources.py
 xcodegen generate --quiet
+# The project is generated, so its dependency versions are kept beside it.
+resolved=SakuraCordPad.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+mkdir -p "$resolved" && cp Package.resolved "$resolved/"
 case "${1:-simulator}" in
   simulator) destination="generic/platform=iOS Simulator" settings=(ARCHS=arm64) ;;
   device) destination="generic/platform=iOS" settings=(-allowProvisioningUpdates) ;;
