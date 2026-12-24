@@ -39,6 +39,12 @@ open class NSHostingView<Content: View>: _UIHostingView<Content> {
         get { .all }
         set {}
     }
+
+    /// UIKit gives a view that scrolls under a bar a safe area, which would push
+    /// its content out of the row it is drawn over.
+    override open var safeAreaInsets: UIEdgeInsets {
+        enclosingScrollView == nil ? super.safeAreaInsets : .zero
+    }
 }
 
 public nonisolated struct NSHostingSizingOptions: OptionSet, Sendable {

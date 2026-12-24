@@ -129,7 +129,7 @@ FILE_RULES = {
         (re.compile(r"[.]popover\(isPresented: [$]isPresented, arrowEdge: [.]bottom\)"), ".popover(isPresented: $isPresented)"),
     ],
     "NativeMemberListViewBridge.swift": [
-        (re.compile(r"(final class NativeMemberListScrollView: NSScrollView [{]\n)"), lambda m: m.group(1) + "    override var ak_insetsBelowToolbar: Bool { true }\n\n"),
+        (re.compile(r"(final class NativeMemberListScrollView: NSScrollView [{]\n)"), lambda m: m.group(1) + "    override var ak_insetsForBars: Bool { true }\n\n"),
         (re.compile(r"width: max\(0, contentSize[.]width\)"), "width: max(0, nsContentSize.width)"),
     ],
     "StableAnchoredPopover.swift": [
@@ -572,6 +572,16 @@ FILE_RULES = {
         (re.compile(r"^( *)window[.]makeFirstResponder\(host\)$", re.M), r"\g<1>window.firstResponder?.resignFirstResponder()\n\g<1>window.makeFirstResponder(host)"),
         (re.compile(r"\(responder as[?] NSText\)[.]flatMap [{][^\n]*?[}] [?][?] "), ""),
     ],
+    # Columns reach under the home indicator; each insets its own content from it.
+    "ChatWorkspaceView.swift": [
+        (re.compile(r"[.]ignoresSafeArea\([.]container, edges: [.]top\)"), ".ignoresSafeArea(.container, edges: .vertical)"),
+    ],
+    "MemberInspectorView.swift": [
+        (re.compile(r"[.]ignoresSafeArea\([.]container, edges: [.]top\)"), ".ignoresSafeArea(.container, edges: .vertical)"),
+    ],
+    "SideConversationPane.swift": [
+        (re.compile(r"[.]ignoresSafeArea\([.]container, edges: [.]top\)"), ".ignoresSafeArea(.container, edges: .vertical)"),
+    ],
     # These views are placed by frame; UIKit would otherwise leave them to Auto Layout.
     "WorkspaceColumnsHost.swift": [
         (re.compile(r"WorkspaceColumnsGeometry[.]shared"), "WorkspaceColumnsGeometry.forWindow(window)"),
@@ -590,6 +600,7 @@ FILE_RULES = {
         (re.compile(r"(private func trailingCoverage\(at time: CFTimeInterval, provisionalStart: CFTimeInterval[?]\) -> CGFloat [{]\n)"),
          lambda m: m.group(1) + "        if padIsNarrow { return 0 }\n"),
         (re.compile(r"covered = sideConversationWidth\n"), "covered = padIsNarrow ? 0 : sideConversationWidth\n"),
+        (re.compile(r"trailingEdge = bounds[.]maxX - inspectorCovered\n"), "trailingEdge = bounds.maxX - (padIsNarrow ? 0 : inspectorCovered)\n"),
         (re.compile(r"island[.]column[.]isDeparting [?] covered : shown"), "island.column.isDeparting && !padIsNarrow ? covered : shown"),
         (re.compile(r"(( *)let shown = width [*] island[.]reveal[.]value\(at: time\)\n)"),
          lambda m: m.group(1) + m.group(2) + "island.view.backgroundColor = padIsNarrow ? PadLayout.coverColor(isDark: traitCollection.userInterfaceStyle == .dark) : nil\n"),
@@ -846,6 +857,12 @@ FILE_RULES = {
     ],
     # Choosing a row leaves a sidebar that fills the window, also when the row is already selected.
     "ChannelSidebarView.swift": [
+        # The list runs beneath the home indicator; the account control stays above it.
+        (re.compile(r"(@State private var accountControlHeight: CGFloat = 0\n)"), lambda m: m.group(1) + "    @State private var bottomSafeArea: CGFloat = 0\n"),
+        (re.compile(r"[.]frame\(maxWidth: [.]infinity\)(\n *)([.]onGeometryChange\(for: CGFloat[.]self\))"),
+         lambda m: f".frame(maxWidth: .infinity){m.group(1)}.padding(.bottom, bottomSafeArea){m.group(1)}{m.group(2)}"),
+        (re.compile(r"([.]allowsHitTesting\(false\)\n        [}]\n)(    [}]\n\n    @ViewBuilder private var conversationList)"),
+         lambda m: m.group(1) + "        .ignoresSafeArea(.container, edges: .bottom)\n        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeArea = $0 }\n" + m.group(2)),
         (re.compile(r"(set: [{] newSelection in\n)( *)(guard guildSelection|switch newSelection [{]\n *case [.]friends)"),
          lambda m: f"{m.group(1)}{m.group(2)}if newSelection != nil {{ PadLayout.forModel(voiceModel).destinationsChosen += 1 }}\n{m.group(2)}{m.group(3)}"),
     ],

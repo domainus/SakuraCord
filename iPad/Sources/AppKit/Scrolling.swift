@@ -21,8 +21,9 @@ open class NSScrollView: UIScrollView, UIScrollViewDelegate, @unchecked Sendable
     public var usesPredominantAxisScrolling = true
     public var automaticallyAdjustsContentInsets = false
     public var scrollerInsets = UIEdgeInsets.zero
-    /// macOS insets scroll views under the titlebar by itself.
-    open var ak_insetsBelowToolbar: Bool { false }
+    /// macOS insets scroll views under the titlebar by itself. Here that also covers
+    /// the home indicator, so rows scroll beneath both.
+    open var ak_insetsForBars: Bool { false }
     public var contentInsets: UIEdgeInsets {
         get { contentInset }
         set { contentInset = newValue }
@@ -62,14 +63,17 @@ open class NSScrollView: UIScrollView, UIScrollViewDelegate, @unchecked Sendable
 
     override open func layoutSubviews() {
         super.layoutSubviews()
-        if ak_insetsBelowToolbar { insetBelowToolbar() }
+        if ak_insetsForBars { insetForBars() }
         tile()
         syncContentSize()
     }
 
-    private func insetBelowToolbar() {
-        guard window != nil else { return }
-        let top = max(0, UIWindow.ak_toolbarBottomY - convert(bounds, to: nil).minY)
+    private func insetForBars() {
+        guard let window else { return }
+        let frame = convert(bounds, to: nil)
+        let bottom = max(0, frame.maxY - window.bounds.maxY + window.safeAreaInsets.bottom)
+        if abs(contentInset.bottom - bottom) > 0.5 { contentInset.bottom = bottom }
+        let top = max(0, UIWindow.ak_toolbarBottomY - frame.minY)
         guard abs(contentInset.top - top) > 0.5 else { return }
         let restsAtTop = contentOffset.y <= -contentInset.top + 0.5
         contentInset.top = top
