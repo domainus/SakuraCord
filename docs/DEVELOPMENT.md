@@ -255,6 +255,56 @@ failed or cancelled CI runs upload them as a seven-day artifact. A timeout fails
 validation without retrying or skipping tests. The CI build-and-test step also
 has a 30-minute outer limit covering compilation and framework staging.
 
+### iPhone and iPad app
+
+`iPad/` compiles the macOS app's own sources for iOS and iPadOS, so they share
+their views, layout and models. It needs Xcode 27 and XcodeGen:
+
+```sh
+iPad/build-xcode.sh simulator
+iPad/build-xcode.sh device DEVELOPMENT_TEAM=ABCDE12345
+```
+
+The script generates the sources and `iPad/SakuraCordPad.xcodeproj` (from
+`iPad/project.yml`), then builds into `iPad/.build/xcode`. Neither is committed;
+run it once before opening the project in Xcode.
+
+`iPad/tools/sync_sources.py` generates `iPad/Sources/SakuraCord/Generated` from
+`App/Sources/SakuraCord`, applying its rewrites. It fails when a rewrite or an
+override no longer matches anything in `App/`; update or remove that rule.
+`iPad/Sources/AppKit` implements the AppKit API the app uses on top of UIKit,
+including the event routing behind `mouseDown`, `keyDown` and tracking areas. New
+AppKit use in `App/` may need a matching addition there. A file in
+`iPad/Overrides/` replaces the macOS file of the same path where the platforms
+genuinely differ, such as the app entry point.
+
+Debug builds sign in to the local [simulator](../script/simulator.sh) with the same
+launch arguments as the macOS app plus a token, so nothing has to be typed:
+
+```sh
+script/simulator.sh start
+xcrun simctl launch booted io.github.domainus.SakuraCord \
+  --discord-simulator 47100 --simulator-token "$(script/simulator.sh token)"
+```
+
+Screen sharing runs in `iPad/Sources/SakuraCordBroadcast`, a Broadcast Upload
+extension, because only an extension can capture the whole screen and a
+backgrounded app cannot use the hardware encoder. It encodes H.264 and Opus itself
+and sends finished frames to the app over a loopback socket
+(`MediaPipeline/ScreenShareBroadcast.swift`). Re-signing the app without its
+extension disables Share Screen. Updates and plugins remain macOS-only.
+
+To release a version, run the **iOS release** workflow with its number:
+
+```sh
+gh workflow run ios-release.yml -f version=0.2.0 -f notes="What changed"
+```
+
+It builds an unsigned IPA, publishes it as release `ios-v0.2.0`, and redeploys the
+install page and `apps.json`, the source that AltStore, SideStore, Feather and
+FlareStore read. `iPad/tools/make_source.py` lists every published `ios-v*` release
+that has an IPA, so editing or deleting a release updates the source too.
+
 ### Profiling command pickers
 
 In Instruments, use Time Profiler with the app's `PointsOfInterest` signposts.

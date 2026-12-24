@@ -46,7 +46,11 @@ extension VoiceMessageRecorderError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .microphonePermissionDenied:
+            #if os(iOS)
+            "SakuraCord needs microphone access to record voice messages. You can allow it in Settings → Privacy & Security → Microphone."
+            #else
             "SakuraCord needs microphone access to record voice messages. You can allow it in System Settings → Privacy & Security → Microphone."
+            #endif
         case .inputUnavailable:
             "The selected microphone is not available."
         case .encoderUnavailable:

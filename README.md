@@ -26,6 +26,43 @@
 
 ---
 
+> [!NOTE]
+> **This is an unofficial fork that runs SakuraCord on iPhone and iPad.** It isn't
+> made or supported by the SakuraCord team; report problems with it here, not upstream.
+> The rest of this page describes the macOS app.
+
+## iPhone and iPad
+
+The app in [`iPad/`](iPad) compiles the macOS app's own sources for iOS and
+iPadOS 27, on a UIKit implementation of the AppKit API they use.
+
+**[Install it](https://domainus.github.io/SakuraCord/)** with AltStore, SideStore,
+Feather or FlareStore. The page adds the source for you; to add it by hand, use:
+
+```
+https://domainus.github.io/SakuraCord/apps.json
+```
+
+New releases appear in the source by themselves. The IPA is unsigned, so the app you
+install with signs it. Keep its app extension, which screen sharing needs.
+
+To build it yourself you need Xcode 27 and
+[XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`):
+
+```sh
+iPad/build-xcode.sh simulator
+# With your own signing team and an app identifier it can register:
+iPad/build-xcode.sh device DEVELOPMENT_TEAM=ABCDE12345 SAKURACORD_BUNDLE_ID=com.example.sakuracord
+```
+
+Updates and plugins are macOS-only. See
+[iPhone and iPad app](docs/DEVELOPMENT.md#iphone-and-ipad-app) for how it fits together.
+
+It builds on [woofbrush/SakuraCord-iPad](https://github.com/woofbrush/SakuraCord-iPad),
+the iPad port that wrote the UIKit layer, and on
+[SakuraCord](https://github.com/SakuraCordApp/SakuraCord) itself. Like both, it is
+licensed under the [GPL-3.0](LICENSE).
+
 ## A Discord client that belongs on macOS
 
 SakuraCord preserves the visual language and familiar rhythm of Discord, then

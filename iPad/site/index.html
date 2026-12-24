@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SakuraCord for iPhone and iPad</title>
+<meta name="description" content="Add the SakuraCord source to AltStore, SideStore, Feather or FlareStore.">
+<link rel="icon" href="icon.png">
+<style>
+  :root { color-scheme: light dark; --ink: #2a1a22; --soft: #75606a; --ground: #fff7fa; --line: #efd9e2; --pink: #c42a72; --on: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #fbeaf1; --soft: #bfa5b0; --ground: #1b1217; --line: #3d2a33; --pink: #ff8fc0; --on: #1b1217; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ground); color: var(--ink); font: 17px/1.5 -apple-system, system-ui, sans-serif; }
+  main { max-width: 38rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
+  header { display: flex; gap: 1rem; align-items: center; }
+  header img { width: 76px; height: 76px; }
+  h1 { font-size: 1.6rem; line-height: 1.2; margin: 0; text-wrap: balance; }
+  h2 { font-size: 1.1rem; margin: 2.25rem 0 .75rem; }
+  p { margin: .6rem 0; }
+  .soft { color: var(--soft); }
+  a { color: var(--pink); }
+  .stores { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .6rem; }
+  .stores a, button { display: block; min-height: 48px; padding: .7rem 1rem; border: 0; border-radius: 12px; background: var(--pink); color: var(--on); font: inherit; font-weight: 600; text-align: center; text-decoration: none; cursor: pointer; }
+  .url { display: flex; gap: .6rem; align-items: center; margin-top: .75rem; }
+  .url code { flex: 1; min-width: 0; padding: .75rem; border: 1px solid var(--line); border-radius: 12px; font-size: .85rem; overflow-wrap: anywhere; user-select: all; }
+  .shots { display: flex; gap: .75rem; overflow-x: auto; padding-bottom: .5rem; }
+  .shots img { height: 22rem; width: auto; border: 1px solid var(--line); border-radius: 16px; }
+  :focus-visible { outline: 3px solid var(--pink); outline-offset: 3px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon.png" alt="">
+    <div>
+      <h1>SakuraCord for iPhone and iPad</h1>
+      <span class="soft" id="version">Needs iOS or iPadOS 27</span>
+    </div>
+  </header>
+  <p>An unofficial port of the native Mac Discord client. It isn’t made or supported by the SakuraCord team or by Discord.</p>
+
+  <h2>Add the source</h2>
+  <p>On your iPhone or iPad, tap the app you install with. New versions then show up there.</p>
+  <div class="stores" id="stores">
+    <a data-link="altstore://source?url=">AltStore</a>
+    <a data-link="sidestore://source?url=">SideStore</a>
+    <a data-link="feather://source/">Feather</a>
+    <a data-link="flarestore://addRepo=">FlareStore</a>
+  </div>
+  <p>For any other app that reads AltStore sources, copy the address:</p>
+  <div class="url"><code id="source">https://domainus.github.io/SakuraCord/apps.json</code><button id="copy">Copy</button></div>
+  <p class="soft">Keep the app extension when asked, or screen sharing won’t work. You can also <a id="ipa" href="https://github.com/domainus/SakuraCord/releases">download the unsigned IPA</a>.</p>
+
+  <h2>What it looks like</h2>
+  <div class="shots" tabindex="0" aria-label="Screenshots">
+    <img src="iphone-1.jpg" alt="A channel on iPhone">
+    <img src="iphone-2.jpg" alt="Servers and channels on iPhone">
+    <img src="iphone-3.jpg" alt="A profile on iPhone">
+    <img src="ipad-1.jpg" alt="Channels, conversation and members on iPad">
+  </div>
+
+  <h2>Source and credits</h2>
+  <p>The <a href="https://github.com/domainus/SakuraCord">source code</a> is licensed under the GPL-3.0. It builds on <a href="https://github.com/SakuraCordApp/SakuraCord">SakuraCord</a> and <a href="https://github.com/woofbrush/SakuraCord-iPad">woofbrush’s iPad port</a>.</p>
+</main>
+<script>
+  const source = document.getElementById("source").textContent;
+  for (const link of document.querySelectorAll("[data-link]")) link.href = link.dataset.link + source;
+  const copy = document.getElementById("copy");
+  copy.onclick = async () => { await navigator.clipboard.writeText(source); copy.textContent = "Copied"; };
+  fetch("apps.json").then(r => r.json()).then(({ apps: [app] }) => {
+    const latest = app.versions[0];
+    if (!latest) return;
+    document.getElementById("version").textContent = `Version ${latest.version} · needs iOS or iPadOS ${latest.minOSVersion}`;
+    document.getElementById("ipa").href = latest.downloadURL;
+  }).catch(() => {});
+</script>
+</body>
+</html>

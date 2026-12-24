@@ -1,0 +1,5 @@
+.bsp/
+Sources/SakuraCord/Generated/
+Sources/SakuraCord/Resources/Assets.xcassets/
+SakuraCordPad.xcodeproj/
+/site/apps.json

@@ -1,5 +1,7 @@
 @preconcurrency import CoreImage
+#if os(macOS)
 @preconcurrency import ScreenCaptureKit
+#endif
 import CoreMedia
 import Foundation
 import OSLog
@@ -9,6 +11,7 @@ private let screenCaptureLogger = Logger(
     category: "ScreenShareCapture"
 )
 
+#if os(macOS)
 private struct ScreenShareSettingsUpdateContext {
     var previousSettings: ScreenShareSettings
     var filter: SCContentFilter
@@ -21,6 +24,7 @@ private struct ScreenShareEncodingContext {
     var format: ScreenShareVideoFormat
     var includesAudio: Bool
 }
+#endif
 
 private struct ScreenShareDemandTransition {
     var shouldStartEncoder: Bool
@@ -115,6 +119,7 @@ public enum ScreenShareCaptureError: LocalizedError, Equatable, Sendable {
     case unavailable
     case outputUnavailable
     case encoderUnavailable(String)
+    case broadcastExtensionMissing
 
     public var errorDescription: String? {
         switch self {
@@ -124,10 +129,13 @@ public enum ScreenShareCaptureError: LocalizedError, Equatable, Sendable {
             "SakuraCord could not attach to the selected screen source."
         case .encoderUnavailable(let message):
             "The screen-share encoder could not start: \(message)"
+        case .broadcastExtensionMissing:
+            "The screen broadcast extension is not installed. Reinstall SakuraCord without removing app extensions."
         }
     }
 }
 
+#if !os(iOS)
 /// Owns one system-selected ScreenCaptureKit stream. Capture starts only after
 /// the user selects a source; H.264 encoding is attached only after the user
 /// confirms sharing so an idle preview does not pay encoder or network costs.
@@ -794,3 +802,4 @@ extension ScreenShareCaptureEngine: SCContentSharingPickerObserver {
         return "Couldn’t start the preview. Try again."
     }
 }
+#endif

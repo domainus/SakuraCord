@@ -400,6 +400,11 @@ not yet decode that flag. The public
 route corroborates the group-DM fields. Pinned Paicord declares an unused
 group-DM PATCH that cannot send `""` or `null`; Swiftcord v1 has no equivalent.
 
+Remove From Group is offered to a group's owner, for its other members. It sends
+one bodyless `DELETE /channels/{channel}/recipients/{user}`, Discord's documented
+route, without replay, and `CHANNEL_RECIPIENT_REMOVE` updates the members. It has
+not been compared with a captured official-client request.
+
 A live official Fresh desktop capture on 12 October 2026 (host 0.0.411,
 web build `634304`) confirmed separate name-only and icon-only PATCHes,
 menu context `{"location":"group dm context menu"}`, and clearing with

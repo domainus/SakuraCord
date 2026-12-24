@@ -62,6 +62,12 @@ public final class VoiceMessagePlayer {
     private var scheduleGeneration = 0
 
     public init(fileURL: URL) throws {
+        #if os(iOS)
+        // The default category is silenced by Silent Mode; a call's own category stays.
+        let session = AVAudioSession.sharedInstance()
+        if session.category == .soloAmbient { try? session.setCategory(.playback) }
+        try? session.setActive(true)
+        #endif
         // Time-pitch units reject AVAudioFile's default interleaved mono layout.
         let file = try AVAudioFile(forReading: fileURL, commonFormat: .pcmFormatFloat32, interleaved: false)
         guard file.length > 0 else { throw CocoaError(.fileReadCorruptFile) }

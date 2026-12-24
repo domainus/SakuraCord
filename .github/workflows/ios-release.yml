@@ -1,0 +1,75 @@
+name: iOS release
+
+# Builds and publishes a version, then redeploys the install page and the AltStore
+# source from the published releases. A release changed by hand redeploys them too.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build and publish, such as 0.2.0. Empty only redeploys the source.
+        type: string
+      notes:
+        description: What changed, shown in the stores
+        type: string
+  release:
+    types: [published, edited, deleted]
+
+permissions: {}
+
+concurrency:
+  group: ios-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' && inputs.version != ''
+    runs-on: xcode-27
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      NOTES: ${{ inputs.notes }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check the version
+        run: '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Use a version such as 0.2.0"; exit 1; }'
+      - uses: actions/checkout@v7
+      - run: command -v xcodegen || brew install xcodegen
+      - name: Build an unsigned IPA
+        run: |
+          iPad/build-xcode.sh device -configuration Release CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$VERSION"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto iPad/.build/xcode/Build/Products/Release-iphoneos/SakuraCord.app "$RUNNER_TEMP/ipa/Payload/SakuraCord.app"
+          test "$(plutil -extract CFBundleVersion raw "$RUNNER_TEMP/ipa/Payload/SakuraCord.app/Info.plist")" = "$VERSION"
+          cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/SakuraCord-$VERSION.ipa" Payload
+      - name: Publish the release
+        run: |
+          gh release create "ios-v$VERSION" "$RUNNER_TEMP/SakuraCord-$VERSION.ipa" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "SakuraCord $VERSION for iPhone and iPad" --notes "${NOTES:-SakuraCord $VERSION}"
+
+  source:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result != 'failure' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: List the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" > "$RUNNER_TEMP/releases.json"
+          python3 iPad/tools/make_source.py https://domainus.github.io/SakuraCord iPad/site/apps.json < "$RUNNER_TEMP/releases.json"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: iPad/site
+      - id: deploy
+        uses: actions/deploy-pages@v5
