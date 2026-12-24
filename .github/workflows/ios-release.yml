@@ -58,8 +58,32 @@ jobs:
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" > "$RUNNER_TEMP/releases.json"
           python3 iPad/tools/make_source.py https://domainus.github.io/SakuraCord iPad/site/apps.json < "$RUNNER_TEMP/releases.json"
-      - uses: actions/upload-pages-artifact@v5
+      - id: site
+        uses: actions/upload-pages-artifact@v5
         with:
           path: iPad/site
+      # actions/deploy-pages names a deployment after its commit, and Pages ignores a
+      # name it has seen: a release edited or deleted without a new commit would never
+      # show. https://github.com/actions/deploy-pages/issues/383
       - id: deploy
-        uses: actions/deploy-pages@v5
+        name: Deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ steps.site.outputs.artifact_id }}
+        run: |
+          version="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          token="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)"
+          echo "::add-mask::$token"
+          gh api "repos/$GITHUB_REPOSITORY/pages/deployments" -F artifact_id="$ARTIFACT" \
+            -f pages_build_version="$version" -f oidc_token="$token" > deployment.json
+          echo "page_url=$(jq -r .page_url deployment.json)" >> "$GITHUB_OUTPUT"
+          for _ in $(seq 60); do
+            status="$(gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$version" -q .status)"
+            echo "$status"
+            case "$status" in
+              succeed) exit 0 ;;
+              *failed* | *error* | *cancelled* | *lost*) exit 1 ;;
+            esac
+            sleep 5
+          done
+          exit 1
