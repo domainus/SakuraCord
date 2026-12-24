@@ -755,13 +755,6 @@ FILE_RULES = {
     "AboutSettingsServices.swift": [
         (re.compile(r'"https://github[.]com/SakuraCordApp/SakuraCord"'), '"https://github.com/domainus/SakuraCord"'),
     ],
-    "ApplicationCommandComposerModel.swift": [
-        (re.compile(r"static let commands = \[\n.*?\n    \]\n", re.S), "static let commands: [ApplicationCommand] = []\n"),
-        (re.compile(r"private\(set\) var applications = \[SakuraCordBuiltInCommands[.]application\]"), "private(set) var applications: [ApplicationCommandApplication] = []"),
-        (re.compile(r"        applications = \[SakuraCordBuiltInCommands[.]application\]"), "        applications = []"),
-        (re.compile(r"\[\s*ApplicationCommandPickerSource\(\s*application: SakuraCordBuiltInCommands[.]application, commands: SakuraCordBuiltInCommands[.]commands\s*\)\s*\]"), "[]"),
-        (re.compile(r"        sources[.]append\(ApplicationCommandPickerSource\(\s*application: SakuraCordBuiltInCommands[.]application, commands: SakuraCordBuiltInCommands[.]commands\s*\)\)\n"), ""),
-    ],
     # A UIControl keeps its touches, so the press arrives as a control event, and the
     # point below the button is a positive y in UIKit's top-left coordinates.
     "MediaViewerMoreMenuButton.swift": [
