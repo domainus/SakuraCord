@@ -42,7 +42,7 @@ jobs:
       group: ios-release-source
       cancel-in-progress: false
     permissions:
-      contents: read
+      contents: write
       pages: write
       id-token: write
     environment:
@@ -62,25 +62,28 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: iPad/site
-      # actions/deploy-pages names a deployment after its commit, and Pages ignores a
-      # name it has seen: a release edited or deleted without a new commit would never
-      # show. https://github.com/actions/deploy-pages/issues/383
+      # Pages ignores a second deployment of a commit, and actions/deploy-pages always
+      # names the current one: a release edited or deleted without a new commit would
+      # never show. Each run deploys as a commit of its own, which is on no branch.
+      # https://github.com/actions/deploy-pages/issues/383
       - id: deploy
         name: Deploy
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT: ${{ steps.site.outputs.artifact_id }}
         run: |
-          version="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          api="repos/$GITHUB_REPOSITORY"
+          commit="$(gh api "$api/git/commits" -f message="Deploy iOS source, run $GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" \
+            -f tree="$(git rev-parse 'HEAD^{tree}')" -f "parents[]=$(git rev-parse HEAD)" -q .sha)"
           token="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)"
           echo "::add-mask::$token"
-          gh api "repos/$GITHUB_REPOSITORY/pages/deployments" -F artifact_id="$ARTIFACT" \
-            -f pages_build_version="$version" -f oidc_token="$token" | tee deployment.json
-          echo "page_url=$(jq -r .page_url deployment.json)" >> "$GITHUB_OUTPUT"
-          url="$(jq -r .status_url deployment.json)"
+          url="$(gh api "$api/pages/deployments" -F artifact_id="$ARTIFACT" -f pages_build_version="$commit" \
+            -f oidc_token="$token" -q .page_url)"
+          echo "page_url=$url" >> "$GITHUB_OUTPUT"
           for _ in $(seq 60); do
-            status="$(gh api "$url" -q .status || true)"
-            echo "$status"
+            status="$(gh api "$api/pages/deployments/$commit" -q .status)"
+            echo "$commit ${status:-waiting}"
             case "$status" in
               succeed) exit 0 ;;
               *failed* | *error* | *cancelled* | *lost*) exit 1 ;;
