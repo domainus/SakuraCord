@@ -554,7 +554,7 @@ FILE_RULES = {
         (re.compile(r"styleMask[.]contains\([.]fullSizeContentView\) && locationInWindow[.]y > contentLayoutRect[.]maxY"), "locationInWindow.y < UIWindow.ak_toolbarBottomY"),
     ],
     "PrivacySafetySettingsPage.swift": [
-        (re.compile(r"(                PrivacyDiscordActivitySection\()"), r"                PadPrivacySection()\n\1"),
+        (re.compile(r"(                PrivacyDiscordActivitySection\()"), r"                PadPrivacySection(preferences: model.notificationPreferences)\n\1"),
     ],
     "AccountDevicesSettingsPage.swift": [
         (re.compile(r"(        SettingsForm [{]\n)"), lambda m: m.group(1) + """            Section {
@@ -1337,6 +1337,7 @@ FILE_RULES = {
         (re.compile(r"GridRow [{]"), "PadGridRow {"),
         (re.compile(r'"Desktop notifications"'), '"Notifications"'),
         (re.compile(r'"Dock badge"'), '"App icon badge"'),
+        (re.compile(r"(            NotificationSoundSettingsSection\()"), r"            PadBackgroundCheckSection()\n\1"),
     ],
     "SettingsCatalog+Notifications.swift": [
         (re.compile(r'"Desktop notifications"'), '"Notifications"'),

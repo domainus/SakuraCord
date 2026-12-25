@@ -75,8 +75,8 @@ enum PadPasteboardAttachments {
     }
 
     /// Discord shows HEIC and TIFF as plain file downloads.
-    private static func webReadable(_ url: URL, type: UTType) -> URL {
-        guard type.conforms(to: .image), !discordImageTypes.contains(type),
+    static func webReadable(_ url: URL, type: UTType? = nil) -> URL {
+        guard let type = type ?? UTType(filenameExtension: url.pathExtension), type.conforms(to: .image), !discordImageTypes.contains(type),
               let png = UIImage(contentsOfFile: url.path)?.pngData()
         else { return url }
         let converted = url.deletingPathExtension().appendingPathExtension("png")

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds an unsigned IPA and publishes it as a release: ./release.sh 0.2.0 ["What changed"]
+# Builds an IPA for sideloading and publishes it as a release: ./release.sh 0.2.0 ["What changed"]
 # Publishing redeploys the AltStore source (.github/workflows/ios-release.yml).
 # Repeat releases from the same Mac are quick because only changed files compile again.
 set -euo pipefail
@@ -24,6 +24,18 @@ mkdir "$work/Payload"
 ditto .build/xcode/Build/Products/Release-iphoneos/SakuraCord.app "$work/Payload/SakuraCord.app"
 built="$(plutil -extract CFBundleVersion raw "$work/Payload/SakuraCord.app/Info.plist")"
 [ "$built" = "$version" ] || fail "The app was built as $built, not $version."
+
+# Stores learn from the signature which entitlements to ask Apple for, so the app carries a
+# placeholder one. It is replaced when the app is installed.
+app="$work/Payload/SakuraCord.app"
+bundle="$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")"
+sed "s/\$(SAKURACORD_BUNDLE_ID)/$bundle/" SakuraCord.entitlements > "$work/app.entitlements"
+codesign --force --sign - "$app"/Frameworks/* "$app/PlugIns/SakuraCordBroadcastExtension.appex"
+for signed in "$app/PlugIns/SakuraCordShareExtension.appex" "$app/PlugIns/SakuraCordWidgetExtension.appex" "$app"; do
+  codesign --force --sign - --entitlements "$work/app.entitlements" "$signed"
+done
+codesign --verify --deep --strict "$app"
+
 ipa="$work/SakuraCord-$version.ipa"
 (cd "$work" && zip -qry "$ipa" Payload)
 gh release create "$tag" "$ipa" --repo "$repo" --target "$commit" \

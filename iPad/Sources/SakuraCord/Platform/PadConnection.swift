@@ -55,15 +55,26 @@ struct PadConnection: ViewModifier {
 @MainActor
 enum PadBackgroundTime {
     private static var task = UIBackgroundTaskIdentifier.invalid
+    private static var ending: Task<Void, Never>?
 
-    static func begin() {
+    /// Stops by itself a little before the time is up, with `finish` as its last act: iOS
+    /// closes an app that is still busy at the limit.
+    static func begin(finish: @escaping @MainActor () -> Void) {
         end()
         task = UIApplication.shared.beginBackgroundTask(withName: "Keep connection") {
             MainActor.assumeIsolated { end() }
         }
+        ending = Task {
+            try? await Task.sleep(for: .seconds(24))
+            guard !Task.isCancelled else { return }
+            finish()
+            end()
+        }
     }
 
     static func end() {
+        ending?.cancel()
+        ending = nil
         guard task != .invalid else { return }
         UIApplication.shared.endBackgroundTask(task)
         task = .invalid

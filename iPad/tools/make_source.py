@@ -47,7 +47,7 @@ def source(site, releases):
             "A native Discord client: SakuraCord for Mac, compiled for iPhone and iPad.\n\n"
             "This is an unofficial port. It isn't made or supported by the SakuraCord team or by Discord. "
             "It builds on woofbrush's iPad port and is licensed under the GPL-3.0.\n\n"
-            "Keep the app extension when you install, or screen sharing won't work."
+            "Keep the app extensions when you install: they add screen sharing, the widget and sharing from other apps."
         ),
         "iconURL": f"{site}/icon.png",
         "tintColor": "#F74F9E",
@@ -59,7 +59,7 @@ def source(site, releases):
         "versions": published,
         # Stores refuse an app whose permissions differ from these.
         "appPermissions": {
-            "entitlements": [],
+            "entitlements": ["com.apple.security.application-groups"],
             "privacy": {k: v for k, v in info.items() if k.endswith("UsageDescription")},
         },
     }

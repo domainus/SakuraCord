@@ -30,6 +30,7 @@ targets:
     platform: iOS
     sources:
       - path: Sources/SakuraCord
+      - path: Shared
       - path: "../App/Packaging/SakuraCord.icon"
         buildPhase: resources
     dependencies:
@@ -43,10 +44,13 @@ targets:
       - package: Lottie
       - package: HCaptcha
       - target: SakuraCordBroadcastExtension
+      - target: SakuraCordShareExtension
+      - target: SakuraCordWidgetExtension
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SAKURACORD_BUNDLE_ID)
         INFOPLIST_FILE: Info.plist
+        CODE_SIGN_ENTITLEMENTS: SakuraCord.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: SakuraCord
         PRODUCT_MODULE_NAME: SakuraCordPad
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
@@ -67,6 +71,29 @@ targets:
         INFOPLIST_FILE: Broadcast-Info.plist
         # iOS instantiates SampleHandler by name, so no symbol pulls it from the archive.
         OTHER_LDFLAGS: ["-ObjC"]
+  SakuraCordShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: XcodeShare
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SAKURACORD_BUNDLE_ID).Share
+        INFOPLIST_FILE: Share-Info.plist
+        CODE_SIGN_ENTITLEMENTS: SakuraCord.entitlements
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+  SakuraCordWidgetExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: XcodeWidget
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SAKURACORD_BUNDLE_ID).Widget
+        INFOPLIST_FILE: Widget-Info.plist
+        CODE_SIGN_ENTITLEMENTS: SakuraCord.entitlements
 schemes:
   SakuraCord:
     build:

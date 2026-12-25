@@ -29,7 +29,7 @@ struct SakuraCordApp: App {
         let notificationPreferences = NotificationPreferences()
         let appModel = AppModel(
             hasSavedAccountsAtLaunch: UserDefaultsSavedAccountStore.shared.hasSavedAccounts,
-            notificationService: MacNativeNotificationService(),
+            notificationService: MacNativeNotificationService(submitRequest: { try await PadBackgroundCheck.submit($0) }),
             soundPlayer: MacAppSoundPlayer(notificationPreferences: notificationPreferences),
             notificationPreferences: notificationPreferences
         )
@@ -38,6 +38,10 @@ struct SakuraCordApp: App {
         InterfaceScale.shared.update(appModel.appearanceSettings.interfaceSize)
         FileTypeIconCache.prewarm()
         _model = State(initialValue: appModel)
+        if PadBackgroundCheck.isForced {
+            let appDelegate = appDelegate
+            Task { await PadBackgroundCheck.run(model: appModel) { await appDelegate.startSession(for: appModel) } }
+        }
         UNUserNotificationCenter.current().delegate = appDelegate.notificationCenterDelegate
         NSApp.textKeyEquivalentHandler = { [weak appModel] event in
             guard let appModel, let chord = KeyboardShortcutChord(event: event),
@@ -58,15 +62,27 @@ struct SakuraCordApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background:
-                PadBackgroundTime.begin()
+                PadBackgroundTime.begin { leave() }
+                leave()
+                PadBackgroundCheck.schedule()
                 PadAppLock.shared.lock()
             case .active: PadBackgroundTime.end()
             default: break
             }
         }
+        .backgroundTask(.appRefresh(PadBackgroundCheck.taskID)) {
+            await PadBackgroundCheck.run(model: model) { await appDelegate.startSession(for: model) }
+        }
         .commands {
             SakuraCordCommands(updateController: appDelegate.updateController, model: model)
         }
+    }
+
+    /// Runs on leaving the screen and again when the connection is about to stop.
+    private func leave() {
+        PadWidgetFeed.update(from: model)
+        PadConversationDirectory.update(from: model)
+        if model.connectionState == .ready { PadBackgroundCheck.markSeen() }
     }
 }
 
@@ -101,15 +117,17 @@ extension SakuraCordNotificationCenterDelegate: UNUserNotificationCenterDelegate
         [.banner, .list, .sound]
     }
 
+    // The async form finishes off the main thread, where UIKit then aborts the app.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        guard let link = NotificationDeepLink(
-            userInfo: response.notification.request.content.userInfo
-        ) else { return }
-        await MainActor.run {
-            NotificationCenter.default.post(name: .sakuracordNotificationDeepLink, object: link)
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let link = NotificationDeepLink(userInfo: response.notification.request.content.userInfo)
+        nonisolated(unsafe) let completionHandler = completionHandler
+        Task { @MainActor in
+            if let link { PadDeepLinks.shared.open(.conversation(link)) }
+            completionHandler()
         }
     }
 }
@@ -166,6 +184,7 @@ private struct PadWindowRoot: View {
                     _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
                 }
                 .modifier(PadConnection(model: model))
+                .modifier(PadLinkFollower(model: model))
                 .onDisappear { PadWindowModels.release(model, primary: primary) }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     model.reportApplicationActive(phase == .active)

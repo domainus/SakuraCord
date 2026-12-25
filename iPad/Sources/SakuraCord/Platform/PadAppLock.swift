@@ -56,6 +56,7 @@ final class PadAppLock {
         do {
             try await Self.authenticate(enabled ? "Turn on App Lock" : "Turn off App Lock")
             UserDefaults.standard.set(enabled, forKey: Self.defaultsKey)
+            PadShortcuts.updateAppShortcutParameters()
             return nil
         } catch LAError.userCancel, LAError.systemCancel, LAError.appCancel {
             return nil
@@ -133,6 +134,7 @@ private struct PadAppLockScreen: View {
 
 /// The settings only this app has, on the Privacy page.
 struct PadPrivacySection: View {
+    let preferences: NotificationPreferences
     @AppStorage(PadAppLock.defaultsKey) private var locksApp = false
     @AppStorage(PadLinkCleaner.defaultsKey) private var removesTracking = true
     @State private var lockError: String?
@@ -143,11 +145,15 @@ struct PadPrivacySection: View {
                 get: { locksApp },
                 set: { enabled in Task { lockError = await PadAppLock.shared.setEnabled(enabled) } }
             ))
+            Toggle("Hide messages in notifications", isOn: Binding(
+                get: { preferences.previewStyle == .hidden },
+                set: { preferences.previewStyle = $0 ? .hidden : .full }
+            ))
             if let lockError { Text(lockError).foregroundStyle(.red) }
         } header: {
             Text("App Lock")
         } footer: {
-            Text("Locks SakuraCord whenever you leave it and hides it in the app switcher. Notifications still show messages.")
+            Text("Locks SakuraCord whenever you leave it and hides it in the app switcher. Hidden notifications only say that a message arrived. The widget shows no names while either is on.")
         }
         Section {
             Toggle("Remove tracking from links I send", isOn: $removesTracking)
