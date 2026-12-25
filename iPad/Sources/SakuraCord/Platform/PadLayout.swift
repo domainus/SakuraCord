@@ -30,6 +30,24 @@ final class PadLayout {
     /// The width of the window in use, for popovers that have to fit in it.
     static var windowWidth: CGFloat { NSApplication.shared.keyWindow?.bounds.width ?? UIScreen.main.bounds.width }
 
+    /// The macOS app's panels have fixed sizes, some wider than a phone. sync_sources.py
+    /// passes every such size through here.
+    /// Sizes prepared off the main thread belong to rows, which fit their column anyway.
+    nonisolated static func fitWidth(_ width: CGFloat, margin: CGFloat = 16) -> CGFloat {
+        guard Thread.isMainThread else { return width }
+        return MainActor.assumeIsolated { min(width, max(200, windowWidth - margin)) }
+    }
+
+    /// The margin leaves room for the toolbar a panel hangs from.
+    nonisolated static func fitHeight(_ height: CGFloat, margin: CGFloat = 80) -> CGFloat {
+        guard Thread.isMainThread else { return height }
+        return MainActor.assumeIsolated {
+            guard let window = NSApplication.shared.keyWindow else { return height }
+            let insets = window.safeAreaInsets
+            return min(height, max(200, window.bounds.height - insets.top - insets.bottom - margin))
+        }
+    }
+
     static var isPhoneSized: Bool { windowWidth < 600 }
     static var homeIndicatorHeight: CGFloat { NSApplication.shared.keyWindow?.safeAreaInsets.bottom ?? 0 }
     static var windowTopInset: CGFloat { NSApplication.shared.keyWindow?.safeAreaInsets.top ?? 0 }
@@ -86,6 +104,10 @@ struct PadConversationFollower: ViewModifier {
                 let sameGuild = guildID == model.selectedGuildID
                 guildID = model.selectedGuildID
                 if sameGuild, channelID != nil { opened() }
+                // On a phone the member list covers the conversation just opened.
+                if PadLayout.isPhoneSized, model.workspacePresentation.supplementaryPane == .memberInspector {
+                    model.toggleMemberInspector()
+                }
             }
     }
 }
@@ -129,4 +151,14 @@ struct PadSidebarButtonRemoval: UIViewRepresentable {
 
     func makeUIView(context _: Context) -> Probe { Probe() }
     func updateUIView(_: Probe, context _: Context) {}
+}
+
+/// A row of a settings grid. A phone is too narrow for two columns of checkboxes, and a
+/// grid gives every view outside a GridRow a row of its own.
+struct PadGridRow<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if PadLayout.isPhoneSized { content } else { GridRow { content } }
+    }
 }

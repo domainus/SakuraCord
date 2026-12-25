@@ -453,8 +453,10 @@ open class NSPopover: NSObject {
         }
         if behavior != .applicationDefined {
             outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-                self?.handleClick(event)
-                return event
+                guard let self, self.isShown, !self.ak_contains(event), self.isInHost(event) else { return event }
+                DispatchQueue.main.async { [weak self] in self?.performClose(nil) }
+                // As in AppKit, the click that closes a popover does nothing else.
+                return nil
             }
         }
 
@@ -521,9 +523,11 @@ open class NSPopover: NSObject {
         container.transform = transform
     }
 
-    private func handleClick(_ event: NSEvent) {
-        guard isShown, !ak_contains(event) else { return }
-        DispatchQueue.main.async { [weak self] in self?.performClose(nil) }
+    /// Whether the event landed in the view the popover covers, not in a menu or an
+    /// alert the popover itself opened above it.
+    private func isInHost(_ event: NSEvent) -> Bool {
+        guard let host = hostController?.view, let window = host.window else { return false }
+        return window.hitTest(event.locationInWindow, with: nil)?.isDescendant(of: host) == true
     }
 
     /// Popovers share the window here, so an event's window can't say whether it landed

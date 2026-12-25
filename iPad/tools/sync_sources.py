@@ -23,6 +23,9 @@ FOLDERS = ["App", "Benchmarks", "Models", "Services", "Support", "Views"]
 NON_OPTIONAL = r"layer|textStorage|layoutManager|textContainer"
 REMOVED_IMPORTS = re.compile(r"^(@preconcurrency )?import (Sparkle|ServiceManagement)\n", re.M)
 RULES = [
+    # Fixed panel sizes that may be larger than the window; PadLayout caps them to it.
+    (re.compile(r"(?<![A-Za-z])width: (InterfaceScale[.]metric\([3-9][0-9]{2}\))"), r"width: PadLayout.fitWidth(\1)"),
+    (re.compile(r"(?<![A-Za-z])height: (InterfaceScale[.]metric\((?:3[6-9]|[4-9][0-9])[0-9]\))"), r"height: PadLayout.fitHeight(\1)"),
     # UITextView keeps its first layout manager, so a custom one is passed in at creation.
     (re.compile(r"TextView\(usingTextLayoutManager: false\)\n\s*textView[.]textContainer[?][.]replaceLayoutManager\((\w+\(\))\)"),
      r"TextView(layoutManager: \1)"),
@@ -130,6 +133,94 @@ PAD_TIMELINE_INSETS = [
 ]
 
 FILE_RULES = {
+    # A phone stacks the two ways to sign in; macOS holds this window to 860 points.
+    "DiscordLoginView.swift": [
+        (re.compile(r"[.]textContentType\([.]username\)"), ".textContentType(.username)\n                    .keyboardType(.emailAddress)"),
+        (re.compile(r"[.]frame\(minWidth: InterfaceScale[.]metric\(860\), minHeight: InterfaceScale[.]metric\(600\)\)"), ".frame(maxWidth: .infinity, maxHeight: .infinity)"),
+        (re.compile(r"HStack\(alignment: [.]center, spacing: InterfaceScale[.]metric\(32\)\) [{]"),
+         "let layout = PadLayout.isPhoneSized\n                    ? AnyLayout(VStackLayout(spacing: InterfaceScale.metric(24)))\n                    : AnyLayout(HStackLayout(alignment: .center, spacing: InterfaceScale.metric(32)))\n                layout {"),
+        (re.compile(r"[.]frame\(width: InterfaceScale[.]metric\(390\), alignment: [.]leading\)"), ".frame(maxWidth: InterfaceScale.metric(390), alignment: .leading)"),
+        (re.compile(r"[.]frame\(width: 1, height: InterfaceScale[.]metric\(300\)\)"), ".frame(width: PadLayout.isPhoneSized ? nil : 1, height: PadLayout.isPhoneSized ? 1 : InterfaceScale.metric(300))"),
+        (re.compile(r"[.]padding\([.]horizontal, InterfaceScale[.]metric\(34\)\)"), ".padding(.horizontal, PadLayout.isPhoneSized ? 16 : InterfaceScale.metric(34))"),
+    ],
+    # The macOS margin would leave a phone's dialogs too little of its width.
+    "WindowModalPanel.swift": [
+        (re.compile(r"[.]padding\(InterfaceScale[.]metric\(24\)\)"), ".padding(PadLayout.isPhoneSized ? 8 : InterfaceScale.metric(24))"),
+        (re.compile(r"(geometry[.]size[.](?:width|height) - )InterfaceScale[.]metric\(48\)"), r"\1(PadLayout.isPhoneSized ? 16 : InterfaceScale.metric(48))"),
+    ],
+    "InboxPopoverView.swift": [
+        # No room for the count.
+        (re.compile(r"if unreadCount > 0 [{]"), "if unreadCount > 0, !PadLayout.isPhoneSized {"),
+        (re.compile(r"([.]labelsHidden\(\)\n *)[.]fixedSize\(\)"), r"\1.fixedSize(horizontal: !PadLayout.isPhoneSized, vertical: true)"),
+    ],
+    "AccessibilitySettingsPage.swift": [
+        (re.compile(r"GridRow [{]"), "PadGridRow {"),
+    ],
+    "ImportExportSettingsPage.swift": [
+        (re.compile(r"GridRow [{]"), "PadGridRow {"),
+    ],
+    "KeyboardShortcutsSettingsPage.swift": [
+        (re.compile(r"width: InterfaceScale[.]metric\(142\)"), "width: InterfaceScale.metric(PadLayout.isPhoneSized ? 100 : 142)"),
+    ],
+    "ProfileThemeTile.swift": [
+        (re.compile(r"Text\(title, bundle: #bundle\)"), "Text(title, bundle: #bundle)\n                    .lineLimit(1).minimumScaleFactor(0.7)"),
+    ],
+    "InputBarSettingsSection.swift": [
+        (re.compile(r'Text\("Message"\)\n'), 'Text("Message")\n                            .lineLimit(1).minimumScaleFactor(0.7)\n'),
+    ],
+    "ColorPickerHueRing.swift": [
+        (re.compile(r"(static var width: CGFloat [{] )(InterfaceScale[.]metric\(330\))"), r"\1PadLayout.fitWidth(\2, margin: 72)"),
+    ],
+    "SakuraCordColorPicker.swift": [
+        (re.compile(r"[.]padding\(InterfaceScale[.]metric\(24\)\)"), ".padding(PadLayout.isPhoneSized ? 16 : InterfaceScale.metric(24))"),
+    ],
+    "ProfileDisplayName.swift": [
+        # Drawn bottom-up, as in an NSView that is not flipped.
+        (re.compile(r"(guard let context = NSGraphicsContext[.]current[?][.]cgContext, let naturalLayout else [{] return [}]\n)"),
+         r"\1        context.translateBy(x: 0, y: bounds.height)\n        context.scaleBy(x: 1, y: -1)\n"),
+    ],
+    "ModalGlassButton.swift": [
+        # Two of these and a phone's width leave no room for some labels.
+        (re.compile(r"            Label\(label, systemImage: symbol\)\n"),
+         "            ViewThatFits(in: .horizontal) {\n                Label(label, systemImage: symbol)\n                Label(label, systemImage: symbol).labelStyle(.iconOnly)\n            }\n"),
+    ],
+    "ScreenShareWindowOverlay.swift": [
+        (re.compile(r"[.]padding\(InterfaceScale[.]metric\(24\)\)"), ".padding(PadLayout.isPhoneSized ? 16 : InterfaceScale.metric(24))"),
+        (re.compile(r"[.]padding\(InterfaceScale[.]metric\(36\)\)"), ".padding(PadLayout.isPhoneSized ? 8 : InterfaceScale.metric(36))"),
+        # A phone stacks the options and the button that shares.
+        (re.compile(r"ZStack [{]\n( *HStack\(spacing: InterfaceScale[.]metric\(10\)\) [{])"),
+         r"let layout = PadLayout.isPhoneSized ? AnyLayout(VStackLayout(spacing: InterfaceScale.metric(12))) : AnyLayout(ZStackLayout())\n        layout {\n\1"),
+        (re.compile(r"([.]font\([.]interface\([.]callout\)[.]weight\([.]medium\)\)\n)( *)([.]padding\([.]horizontal, )InterfaceScale[.]metric\(14\)"),
+         r"\1\2.lineLimit(1).minimumScaleFactor(0.7)\n\2\3PadLayout.isPhoneSized ? 10 : InterfaceScale.metric(14)"),
+    ],
+    # A tile's name and avatar shrink with it, past reading on a phone.
+    "VoiceVideoGrid.swift": [
+        (re.compile(r"scale = min\(size[.]width / 640, size[.]height / 360\)"), "scale = max(0.6, min(size.width / 640, size.height / 360))"),
+        # The invitation to watch names the screen itself, and its button needs the corner.
+        (re.compile(r"""( *)(Label\("\\\(owner[.]name\)'s Screen", systemImage: "display"\)\n.*?[.]padding\(metrics[.]value\(10\)\)\n)""", re.S), r"\1if !showsCenteredWatchAction || !PadLayout.isPhoneSized {\n\1\2\1}\n"),
+    ],
+    "SakuraCordSessionLoadingView.swift": [
+        # The member list is closed on a phone.
+        (re.compile(r"            InspectorDivider\(\)\n            memberList\n"), "            if !PadLayout.isPhoneSized {\n                InspectorDivider()\n                memberList\n            }\n"),
+        (re.compile(r"(@State private var columnVisibility: NavigationSplitViewVisibility = )[.]all"), r"\1PadLayout.isPhoneSized ? .detailOnly : .all"),
+        # The sidebar's title.
+        (re.compile(r"(SkeletonShape\(cornerRadius: InterfaceScale[.]metric\(4\)\)\n)( *[.]frame\(width: InterfaceScale[.]metric\(132\))"), r"\1                .opacity(PadLayout.isPhoneSized ? 0 : 1)\n\2"),
+    ],
+    "SakuraCordLoginField.swift": [
+        (re.compile(r"textFieldStyle\([.]plain\)"), "textFieldStyle(.plain)\n            .textInputAutocapitalization(.never)\n            .autocorrectionDisabled()"),
+    ],
+    "JoinServerView.swift": [
+        (re.compile(r'TextField\("Invite link or code", text: [$]text\)'), lambda m: m.group(0) + "\n                    .textInputAutocapitalization(.never)\n                    .autocorrectionDisabled()"),
+    ],
+    "AccountSwitcherView.swift": [
+        # Lines the names up with the rows that have a button; a phone needs the width.
+        (re.compile(r"[.]frame\(width: InterfaceScale[.]metric\(78\), height: 1\)"), ".frame(width: PadLayout.isPhoneSized ? 0 : InterfaceScale.metric(78), height: 1)"),
+        (re.compile(r"[.]frame\(minWidth: InterfaceScale[.]metric\(860\), minHeight: InterfaceScale[.]metric\(600\)\)"), ".frame(maxWidth: .infinity, maxHeight: .infinity)"),
+        (re.compile(r"[.]padding\([.]horizontal, InterfaceScale[.]metric\(34\)\)"), ".padding(.horizontal, PadLayout.isPhoneSized ? 16 : InterfaceScale.metric(34))"),
+    ],
+    "ScheduleMessageDialog.swift": [
+        (re.compile(r"[.]frame\(width: 400\)"), ".frame(width: PadLayout.fitWidth(400))"),
+    ],
     # arrowEdge means the anchor's edge on macOS but the popover's edge on iOS, where
     # it is also strict: a popover forced toward a window edge collapses. Without it,
     # iPadOS picks a side that fits, as macOS does when the requested side has no room.
@@ -141,6 +232,10 @@ FILE_RULES = {
         (re.compile(r"width: max\(0, contentSize[.]width\)"), "width: max(0, nsContentSize.width)"),
     ],
     "StableAnchoredPopover.swift": [
+        (re.compile(r"    static func constrainedContentSize"), "    @MainActor static func constrainedContentSize"),
+        # A phone has too little room beside most buttons. The popover covers its button instead of losing its edges.
+        (re.compile(r"(\) -> CGSize [{]\n)(        let available = max\(1, placement[.]availableSpace - sourceClearance\))"),
+         r"\1        if PadLayout.isPhoneSized { return contentSize }\n\2"),
         # NSPopover here may cover its anchor to stay on screen; a card squeezed beside it is cut off.
         (re.compile(r"CGSize\(width: min\(contentSize[.]width, available\), height: contentSize[.]height\)"), "contentSize"),
         (re.compile(r"!self[.]isInsidePopover\(event[.]window, popover: popover\)"), "!popover.ak_contains(event)"),
@@ -176,6 +271,8 @@ FILE_RULES = {
 """ + m.group(1)),
     ],
     "DiscordCaptchaPresentation.swift": [
+        (re.compile(r"[.]frame\(width: InterfaceScale[.]metric\(520\), height: InterfaceScale[.]metric\(590\)\)"),
+         ".frame(width: PadLayout.fitWidth(InterfaceScale.metric(520), margin: 64), height: PadLayout.fitHeight(InterfaceScale.metric(590), margin: 120))"),
         (re.compile(r'webView[.]setValue\(false, forKey: "drawsBackground"\)'), "webView.isOpaque = false; webView.backgroundColor = .clear; webView.scrollView.backgroundColor = .clear"),
     ],
     # iPadOS draws its sidebar toggle where macOS draws the server name; keep the
@@ -270,7 +367,7 @@ FILE_RULES = {
          lambda m: ".interfaceScaleRoot()\n            .containerBackground(.clear, for: .navigation)" + m.group(1)),
         (re.compile(r'[.]navigationTitle\(usesWorkspaceTitlebar'), lambda m: '.containerBackground(.clear, for: .navigation)\n            ' + m.group(0)),
         (re.compile(r"(    @State private var columnVisibility: NavigationSplitViewVisibility = [.]all\n)"),
-         lambda m: m.group(1) + "    @State private var padWindowIsNarrow = false\n    @State private var padWindowWidth: CGFloat = 0\n"),
+         "    // Known from the start, so the launch placeholder already has the phone's layout.\n    @State private var columnVisibility: NavigationSplitViewVisibility = Self.padIsNarrow(PadLayout.windowWidth) ? .detailOnly : .all\n    @State private var padWindowIsNarrow = Self.padIsNarrow(PadLayout.windowWidth)\n    @State private var padWindowWidth = PadLayout.windowWidth\n"),
         (re.compile(r"Task [{] await model[.]navigate\(from: link\) [}]"),
          "Task {\n                await model.navigate(from: link)\n                padCollapseSidebar()\n            }"),
         (re.compile(r"[.]interfaceScaleRoot\(\)(\n( *)[.]onGeometryChange\(for: CGFloat[.]self\) [{] proxy in\n *proxy[.]frame\(in: [.]global\)[.]minX)"),
@@ -307,10 +404,14 @@ FILE_RULES = {
     private func padWindowWidthChanged(_ width: CGFloat) {
         guard width > 0 else { return }
         padWindowWidth = width
-        let isNarrow = width < ChatChromeMetrics.serverRailWidth + InterfaceScale.metric(590)
+        let isNarrow = Self.padIsNarrow(width)
         guard isNarrow != padWindowIsNarrow else { return }
         padWindowIsNarrow = isNarrow
         columnVisibility = isNarrow ? .detailOnly : .all
+    }
+
+    private static func padIsNarrow(_ width: CGFloat) -> Bool {
+        width < ChatChromeMetrics.serverRailWidth + InterfaceScale.metric(590)
     }
 
     private var padSidebarCoversConversation: Bool { padWindowIsNarrow && columnVisibility != .detailOnly }
@@ -836,6 +937,7 @@ FILE_RULES = {
 """),
     ],
     "SakuraCordAuthenticationComponents.swift": [
+        (re.compile(r"static var cardInset: CGFloat [{] InterfaceScale[.]metric\(36\) [}]"), "static var cardInset: CGFloat { InterfaceScale.metric(PadLayout.isPhoneSized ? 20 : 36) }"),
         (re.compile(r"Rectangle\(\)\s*[.]fill\([.]white\)\s*[.]colorEffect\(ShaderLibrary[.]bundle\([.]module\)[.]sakuraAuthenticationLoading\(.*?\)\)\n", re.S),
          """MetalShaderSurface(
                             function: "sakuraAuthenticationLoading",
@@ -912,10 +1014,12 @@ FILE_RULES = {
                 .clipShape(Capsule())
                 CallDockLeaveButton(showsTitle: false) { Task { await model.leaveVoice() } }
             }
-            .padding(.horizontal, InterfaceScale.metric(12))
+            .padding(.horizontal, PadLayout.isPhoneSized ? 0 : InterfaceScale.metric(12))
         }"""),
         (re.compile(r"func controlRow\(showsTitles: Bool\)"), "func controlRow(showsTitles: Bool, showsLeave: Bool = true)"),
         (re.compile(r"(CallDockLeaveButton\(showsTitle: showsTitles\) [{]\n.*?\n +[}])", re.S), r"if showsLeave { \1 }"),
+        # Tight enough for every button to show on a phone.
+        (re.compile(r": InterfaceScale[.]metric\((13|14)\)\)(\n *[.](?:frame|padding)\()"), r": InterfaceScale.metric(PadLayout.isPhoneSized ? 9 : \1))\2"),
     ],
     "GIFPickerView.swift": [
         PICKER_FRAME,
@@ -924,6 +1028,7 @@ FILE_RULES = {
     "SoundboardPickerView.swift": [PICKER_FRAME],
     "StickerPickerView.swift": [
         (re.compile(r"static let columns = 3"), "@MainActor static var columns: Int { PadLayout.windowWidth < InterfaceScale.metric(536) ? 2 : 3 }"),
+        (re.compile(r"static var cellWidth: CGFloat [{] (InterfaceScale[.]metric\(140\)) [}]"), r"@MainActor static var cellWidth: CGFloat { min(\1, (PadLayout.windowWidth - 100) / 2) }"),
         PICKER_FRAME,
     ],
     "PickerSearchHeader.swift": [
@@ -1006,6 +1111,7 @@ FILE_RULES = {
         (re.compile(r"            Toggle\(\n *\"Reveal completed downloads in Finder\".*?revealCompletedDownloads, state: state\)\n", re.S), ""),
     ],
     "NotificationsSettingsPage.swift": [
+        (re.compile(r"GridRow [{]"), "PadGridRow {"),
         (re.compile(r'"Desktop notifications"'), '"Notifications"'),
         (re.compile(r'"Dock badge"'), '"App icon badge"'),
     ],
@@ -1037,6 +1143,8 @@ FILE_RULES = {
          lambda m: "        ViewThatFits(in: .horizontal) {\n" + m.group(1) + m.group(2) + m.group(3) + m.group(4) + "        }\n        VStack(alignment: .leading, spacing: InterfaceScale.metric(12)) {\n" + m.group(2) + m.group(4) + "        }\n        }\n"),
     ],
     "MediaViewerControls.swift": [
+        # Beside the buttons, on a phone.
+        (re.compile(r"maxWidth: InterfaceScale[.]metric\(260\)"), "maxWidth: min(InterfaceScale.metric(260), PadLayout.windowWidth - 228)"),
         (re.compile(r"(format: [.]dateTime[.]day\(\)[^\n]*\n( *)\)\n)"), lambda m: m.group(1) + m.group(2) + ".lineLimit(1)\n"),
     ],
     "FriendsView.swift": [
