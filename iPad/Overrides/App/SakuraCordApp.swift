@@ -55,6 +55,13 @@ struct SakuraCordApp: App {
         WindowGroup("SakuraCord", id: "main") {
             PadWindowRoot(primary: model, appDelegate: appDelegate)
         }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background: PadBackgroundTime.begin()
+            case .active: PadBackgroundTime.end()
+            default: break
+            }
+        }
         .commands {
             SakuraCordCommands(updateController: appDelegate.updateController, model: model)
         }
@@ -142,7 +149,6 @@ private struct PadWindowRoot: View {
                 }
                 .task {
                     AppAccentColorController.shared.start()
-                    _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
                     if model === primary {
                         appDelegate.model = model
                         await appDelegate.startSession(for: model)
@@ -151,6 +157,12 @@ private struct PadWindowRoot: View {
                     }
                     await model.applyConfiguredLocalStorageLimit()
                 }
+                // Asked once there is something to notify about; signing in and loading don't wait for the answer.
+                .task(id: model.sessionState) {
+                    guard model.sessionState == .workspace else { return }
+                    _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
+                }
+                .modifier(PadConnection(model: model))
                 .onDisappear { PadWindowModels.release(model, primary: primary) }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     model.reportApplicationActive(phase == .active)

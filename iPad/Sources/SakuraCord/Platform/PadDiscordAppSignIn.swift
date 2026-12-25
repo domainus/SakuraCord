@@ -11,10 +11,8 @@ struct PadDiscordAppSignIn: View {
     var body: some View {
         VStack(spacing: InterfaceScale.metric(8)) {
             Button {
-                PadSignInBackgroundTime.shared.begin()
                 UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in
                     isDiscordMissing = !opened
-                    if !opened { PadSignInBackgroundTime.shared.end() }
                 }
             } label: {
                 Label("Continue in Discord App", systemImage: "person.badge.key.fill")
@@ -34,26 +32,5 @@ struct PadDiscordAppSignIn: View {
                 .foregroundStyle(isDiscordMissing ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-}
-
-/// Keeps the sign-in connection open while the Discord app is in front, for as long as iOS
-/// allows, about half a minute. After that a new code replaces the lost one.
-@MainActor
-final class PadSignInBackgroundTime {
-    static let shared = PadSignInBackgroundTime()
-    private var task = UIBackgroundTaskIdentifier.invalid
-
-    func begin() {
-        end()
-        task = UIApplication.shared.beginBackgroundTask(withName: "Discord sign-in") {
-            MainActor.assumeIsolated { PadSignInBackgroundTime.shared.end() }
-        }
-    }
-
-    func end() {
-        guard task != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(task)
-        task = .invalid
     }
 }

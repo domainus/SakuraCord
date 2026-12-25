@@ -165,8 +165,6 @@ FILE_RULES = {
         (re.compile(r"( *)(DiscordQRCodeView\(url: url\)\n)"), r"\1if PadLayout.isPhoneSized { PadDiscordAppSignIn(url: url) }\n\1\2"),
         (re.compile(r'( *)detail\("Open Discord on your phone and scan this code[.]"\)\n'),
          r'\1detail(PadLayout.isPhoneSized ? "Or scan this code with Discord on another device." : "Open Discord on your phone and scan this code.")\n\1if !PadLayout.isPhoneSized { PadDiscordAppSignIn(url: url) }\n'),
-        (re.compile(r"( *)(await remoteAuthManager[.]disconnect\(\)\n *)(await finishConnection\(credential\)\n)"),
-         r"\1\2\3\1PadSignInBackgroundTime.shared.end()\n"),
         (re.compile(r"[.]textContentType\([.]username\)"), ".textContentType(.username)\n                    .keyboardType(.emailAddress)"),
         (re.compile(r"[.]frame\(minWidth: InterfaceScale[.]metric\(860\), minHeight: InterfaceScale[.]metric\(600\)\)"), ".frame(maxWidth: .infinity, maxHeight: .infinity)"),
         (re.compile(r"HStack\(alignment: [.]center, spacing: InterfaceScale[.]metric\(32\)\) [{]"),
@@ -232,6 +230,14 @@ FILE_RULES = {
         (re.compile(r"""( *)(Label\("\\\(owner[.]name\)'s Screen", systemImage: "display"\)\n.*?[.]padding\(metrics[.]value\(10\)\)\n)""", re.S), r"\1if !showsCenteredWatchAction || !PadLayout.isPhoneSized {\n\1\2\1}\n"),
     ],
     "SakuraCordSessionLoadingView.swift": [
+        (re.compile(r"([.]frame\(width: ChatChromeMetrics[.]serverRailWidth\)\n)(    [}]\n\n    private func railItem)"),
+         lambda m: m.group(1) + "        .modifier(PadFullHeightRail())\n" + m.group(2)),
+        # The real header has neither.
+        (re.compile(r"if !isEmbeddedInWorkspace [{] conversationActionSkeleton [}]"), "if !isEmbeddedInWorkspace, !PadLayout.isPhoneSized { conversationActionSkeleton }"),
+        (re.compile(r"(            HStack\(spacing: 0\) [{]\n                serverRail\n                channelSidebar\n            [}]\n)"),
+         lambda m: m.group(1) + "            .toolbar(removing: PadLayout.isPhoneSized ? .sidebarToggle : nil)\n            .background { if PadLayout.isPhoneSized { PadSidebarButtonRemoval().frame(width: 0, height: 0) } }\n"),
+        (re.compile(r"\n *SkeletonShape\(cornerRadius: InterfaceScale[.]metric\(3\)\)\n *[.]frame\(width: InterfaceScale[.]metric\(52\), height: InterfaceScale[.]metric\(7\)\)"), ""),
+        (re.compile(r"\n *[.]padding\([.]leading, SidebarAccountControlMetrics[.]contentInset\)"), ""),
         # The member list is closed on a phone.
         (re.compile(r"            InspectorDivider\(\)\n            memberList\n"), "            if !PadLayout.isPhoneSized {\n                InspectorDivider()\n                memberList\n            }\n"),
         (re.compile(r"(@State private var columnVisibility: NavigationSplitViewVisibility = )[.]all"), r"\1PadLayout.isPhoneSized ? .detailOnly : .all"),
@@ -356,11 +362,14 @@ FILE_RULES = {
         # Touch targets, as Apple recommends for a finger.
         (re.compile(r"[.]frame\(minHeight: 36\)"), ".frame(minHeight: 44)"),
         (re.compile(r"[.]frame\(minWidth: 36\)"), ".frame(minWidth: 44)"),
+        (re.compile(r'Label\("More", systemImage: "chevron[.]right[.]2"\)'), 'Label("More", systemImage: gathersEverything ? "ellipsis" : "chevron.right.2")'),
+        (re.compile(r"[.]glassEffect\([.]regular, in: Capsule\(\)\)\n    [}]\n[}]\n\nextension View"),
+         ".glassEffect(PadLayout.isPhoneSized ? .identity : .regular, in: Capsule())\n    }\n}\n\nextension View"),
         (re.compile(r"static let iconSize: CGFloat = 17"), "static let iconSize: CGFloat = 21"),
         (re.compile(r"(    var presentsPanels = true\n)"),
-         lambda m: m.group(1) + "    var gathersEverything = false\n    var privateChannel: Channel?\n"),
+         lambda m: m.group(1) + "    var gathersEverything = false\n    var privateChannel: Channel?\n    var thread: MessageThreadSummary?\n"),
         (re.compile(r"        return \[entries\]\n"),
-         "        if gathersEverything { entries += padGatheredEntries }\n        return [entries]\n"),
+         "        if gathersEverything { entries += padGatheredEntries }\n        return [entries] + (thread.map { ThreadActionsMenu(model: model, thread: $0, surface: .fullView).sections } ?? [])\n"),
         (re.compile(r"(    private var menu: \[\[ActionMenuEntry\]\] [{]\n)"),
          lambda m: """    private func padCall(_ channel: Channel, withVideo: Bool) {
         Task { [model] in
@@ -374,6 +383,12 @@ FILE_RULES = {
 
     private var padGatheredEntries: [ActionMenuEntry] {
         var entries: [ActionMenuEntry] = []
+        if PadToolbarSearch.shared.isOffered {
+            entries.append(ActionMenuEntry(
+                id: "search", title: "Search", systemImage: "magnifyingglass",
+                content: .action { [model] in model.messageSearch.isInputFocused = true }
+            ))
+        }
         if let channel = privateChannel, model.activeVoiceChannel?.id != channel.id {
             entries.append(ActionMenuEntry(
                 id: "voice-call", title: "Start Voice Call", systemImage: "phone.fill",
@@ -393,6 +408,10 @@ FILE_RULES = {
 """ + m.group(1)),
     ],
     "RootView.swift": [
+        # The sidebar's own title, where a navigation bar's height is kept free for it.
+        (re.compile(r"(updateStatus: [{] await model[.]updateStatus\([$]0\) [}]\n( *)\)\n)( *[}]\n *[.]environment\(\\[.]reducesSidebarMotion)"),
+         lambda m: m.group(1) + m.group(2) + ".padding(.top, PadLayout.navigationBarHeight)\n" + m.group(3)),
+        (re.compile(r"( *)ServerRailContainer\(model: model, sidebarWidth: sidebarWidth\)\n"), r"\g<0>\1    .modifier(PadFullHeightRail())\n"),
         (re.compile(r"width: toolbarMetrics[.]fieldWidth\n"), "width: max(toolbarMetrics.fieldWidth, min(InterfaceScale.metric(320), PadLayout.windowWidth - 2 * toolbarMetrics.trailingInset))\n"),
         # The Friends page shows these itself (PadFriendsSections).
         (re.compile(r"            if model[.]isMessageRequestsPresented [{]\n *MessageRequestsToolbarTabs.*?FriendsToolbarSections\(model: model\)\n            [}]\n", re.S), "            ToolbarSpacer(.flexible)\n"),
@@ -414,16 +433,16 @@ FILE_RULES = {
         (re.compile(r"(                MemberInspectorToolbarButton\(model: model\)\n            [}]\n)(        [}]\n        [.]titlebarButtons\(\))"),
          lambda m: m.group(1) + "            ConversationOverflowToolbarMenu(\n                model: model,\n                pinsChannelID: pinsChannelID,\n                offersThreads: offersThreads,\n                presentsPanels: presentsPanels,\n                gathersEverything: true,\n                privateChannel: selectedPrivateChannel\n            )\n" + m.group(2)),
         (re.compile(r"(private func fullWidthTitlebarActions\([^\n]*-> some View [{]\n)(        HStack\(spacing: ChatChromeMetrics[.]toolbarItemEdgeInset\) [{].*?\n        [}])\n(        [.]titlebarButtons\(\))", re.S),
-         lambda m: m.group(1) + "        ViewThatFits(in: .horizontal) {\n            // On a phone they would leave the title only its icon.\n            if !PadLayout.isPhoneSized {\n" + m.group(2) + "\n            }\n            HStack(spacing: ChatChromeMetrics.toolbarItemEdgeInset) {\n                ConversationOverflowToolbarMenu(model: model, pinsChannelID: thread.id, offersThreads: false, presentsPanels: presentsPanels, gathersEverything: true)\n                ThreadActionsToolbarMenu(model: model, thread: thread, surface: .fullView)\n            }\n        }\n" + m.group(3)),
+         lambda m: m.group(1) + "        ViewThatFits(in: .horizontal) {\n            // On a phone they would leave the title only its icon.\n            if !PadLayout.isPhoneSized {\n" + m.group(2) + "\n            }\n            ConversationOverflowToolbarMenu(model: model, pinsChannelID: thread.id, offersThreads: false, presentsPanels: presentsPanels, gathersEverything: true, thread: thread)\n        }\n" + m.group(3)),
         (re.compile(r"[.]navigationSplitViewColumnWidth\(\s*min: ChatChromeMetrics[.]serverRailWidth"),
-         lambda m: "// The keyboard belongs to the conversation; the account control stays at the bottom.\n            .ignoresSafeArea(.keyboard, edges: .bottom)\n            .toolbar(removing: .sidebarToggle)\n            .background { PadSidebarButtonRemoval().frame(width: 0, height: 0) }\n            .toolbar { ToolbarItem(placement: .topBarTrailing) { padSidebarToggle } }\n            " + m.group(0)),
+         lambda m: "// The keyboard belongs to the conversation; the account control stays at the bottom.\n            .ignoresSafeArea(.keyboard, edges: .bottom)\n            .toolbar(removing: .sidebarToggle)\n            .background { PadSidebarButtonRemoval().frame(width: 0, height: 0) }\n            // The bar would take the touches of the servers beside its title, so its one button stands alone.\n            .toolbarVisibility(.hidden, for: .navigationBar)\n            .overlay(alignment: .topTrailing) {\n                padSidebarToggle\n                    .titlebarButtons()\n                    .padding(.trailing, PadLayout.isPhoneSized ? 16 : 10)\n            }\n            " + m.group(0)),
         # A phone's sidebar is the whole screen.
         (re.compile(r"min: (ChatChromeMetrics[.]serverRailWidth [+] InterfaceScale[.]metric\(190\)),\s*ideal: (ChatChromeMetrics[.]serverRailWidth [+] InterfaceScale[.]metric\(230\)),\s*max: (ChatChromeMetrics[.]serverRailWidth [+] InterfaceScale[.]metric\(310\))"),
          lambda m: f"min: padSidebarWidth ?? {m.group(1)},\n                ideal: padSidebarWidth ?? {m.group(2)},\n                max: padSidebarWidth ?? {m.group(3)}"),
         (re.compile(r"(showsSearch: model[.]showsWorkspaceMessageSearch [|][|] model[.]showsLocalToolbarSearch)(\n *\))"),
          lambda m: m.group(1) + ",\n                        padIsCovered: padSidebarCoversConversation" + m.group(2)),
         (re.compile(r"[.]toolbar [{]\s*detailToolbar\s*[}]"),
-         ".toolbar {\n                detailToolbar\n                ToolbarItem(placement: .topBarLeading) { if columnVisibility == .detailOnly { padSidebarToggle } }\n                ToolbarItem(id: \"pad-search\") { PadToolbarSearchField(model: model) }\n                    .sharedBackgroundVisibility(PadToolbarSearch.shared.isVisible && PadToolbarSearch.shared.alpha >= 0.5 ? .visible : .hidden)\n            }"),
+         ".toolbar {\n                detailToolbar\n                ToolbarItem(placement: .topBarLeading) { if columnVisibility == .detailOnly { padSidebarToggle } }\n                    .sharedBackgroundVisibility(PadLayout.isPhoneSized ? .hidden : .automatic)\n                ToolbarItem(id: \"pad-search\") { PadToolbarSearchField(model: model) }\n                    .sharedBackgroundVisibility(PadToolbarSearch.shared.isVisible && PadToolbarSearch.shared.alpha >= 0.5 ? .visible : .hidden)\n            }"),
         (re.compile(r"\n +[.]modifier\(MessageSearchToolbarModifier\(\s*model: model,\s*search: search,\s*prompt: prompt\s*\)\)"), ""),
         # Below the real toolbar row: on iPadOS that row is inside the split view, not above the root.
         (re.compile(r"[.]padding\([.]trailing, toolbarMetrics[.]trailingInset\)"),
@@ -464,11 +483,23 @@ FILE_RULES = {
             if padWindowIsNarrow { NSApp.keyWindow?.endEditing(true) }
             padSetSidebarOpen(columnVisibility == .detailOnly)
         } label: {
-            Label("Toggle Sidebar", systemImage: "sidebar.leading")
+            if PadLayout.isPhoneSized, columnVisibility == .detailOnly {
+                PadHomeTile(model: model)
+            } else {
+                Label("Toggle Sidebar", systemImage: "sidebar.leading")
+            }
         }
     }
 
 """ + m.group(1)),
+        # A phone's header is a plain centred title and one button, which holds everything.
+        (re.compile(r"TitlebarGlassButtonStyle\(isTitle: true\)"), "TitlebarGlassButtonStyle(hasOwnGlass: !PadLayout.isPhoneSized, isTitle: true)"),
+        (re.compile(r"            [}] else [{]\n( *SakuraCordSystemSymbol[.]swiftUIImage\(named: systemImage\))"),
+         lambda m: "            } else if !PadLayout.isPhoneSized {\n" + m.group(1)),
+        (re.compile(r"size: textSize,\n( *)weight: subtitle == nil [?] [.]regular : [.]semibold"),
+         lambda m: f"size: PadLayout.isPhoneSized ? 18 : textSize,\n{m.group(1)}weight: subtitle == nil && !PadLayout.isPhoneSized ? .regular : .semibold"),
+        (re.compile(r"(return ViewThatFits\(in: [.]horizontal\) [{]\n)(            HStack.*?\n            [}]\n            HStack.*?\n            [}]\n)(            ConversationOverflowToolbarMenu)", re.S),
+         lambda m: m.group(1) + "            if !PadLayout.isPhoneSized {\n" + m.group(2) + "            }\n" + m.group(3)),
     ],
     # The search field is a UITextField, which macOS's check would miss, sending typing to the composer.
     # Quick Look's macOS view does not exist on iPadOS; its controller is the equivalent.
@@ -689,6 +720,12 @@ FILE_RULES = {
     # macOS hangs these from the window's titlebar; iPadOS has none to reach, so the
     # same items sit over the window's top edge, on the toolbar's row.
     "WorkspaceTitlebar.swift": [
+        # A phone centres its title in the window, or as near as the buttons allow.
+        (re.compile(r"let titleWidth = fills [?]([^\n]*)\n"),
+         lambda m: "let padCenters = PadLayout.isPhoneSized\n        let titleWidth = !padCenters && fills ?" + m.group(1)
+         + "\n        // Search takes the whole row.\n        views.title.container.isHidden = padCenters && available < 60"
+         + "\n        let titleX = padCenters\n            ? max(inset, min(bounds.midX - views.clip.frame.minX - titleWidth / 2, inset + available - titleWidth)) : inset\n"),
+        (re.compile(r"x: inset,\n"), "x: titleX,\n"),
         # Over the window, the items would also show over a sidebar that fills it.
         (re.compile(r"(    let showsSearch: Bool\n)(\n    func makeNSView)"), lambda m: m.group(1) + "    var padIsCovered = false\n" + m.group(2)),
         (re.compile(r"( *)anchor[.]overlay[.]apply\("), lambda m: f"{m.group(1)}anchor.overlay.isHidden = padIsCovered\n{m.group(0)}"),
@@ -1130,6 +1167,42 @@ FILE_RULES = {
         (re.compile(r"[?][.]retagging\(with: window[?][.]colorSpace [?][?] [.]sRGB\)"), ""),
     ],
     # Choosing a row leaves a sidebar that fills the window, also when the row is already selected.
+    # The avatar stands out of a slimmer-looking bar that holds only the name and a plain gear.
+    "AccountControlView.swift": [
+        # A glass container draws its glass over everything else in it, the avatar included.
+        (re.compile(r"GlassEffectContainer\(spacing: SidebarAccountControlMetrics[.]surfaceSpacing\) [{]"), "Group {"),
+        (re.compile(r"static var avatarSize: CGFloat [{] InterfaceScale[.]metric\(32\) [}]"), "static var avatarSize: CGFloat { InterfaceScale.metric(60) }"),
+        (re.compile(r"static var settingsIconSize: CGFloat [{] InterfaceScale[.]metric\(14\) [}]"), "static var settingsIconSize: CGFloat { InterfaceScale.metric(20) }"),
+        (re.compile(r"static var settingsDiameter: CGFloat [{] InterfaceScale[.]metric\(30\) [}]"), "static var settingsDiameter: CGFloat { InterfaceScale.metric(44) }"),
+        (re.compile(r"HStack\(spacing: InterfaceScale[.]metric\(8\)\) [{]\n *accountAvatar\n\n *VStack.*?\n                    [}]\n", re.S),
+         """HStack(spacing: InterfaceScale.metric(12)) {
+                    Color.clear.frame(width: SidebarAccountControlMetrics.avatarSize, height: 1)
+                    Text(displayName)
+                        .font(.interfaceSystem(size: InterfaceScale.metric(19), weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+"""),
+        (re.compile(r"\n *[.]padding\([.]leading, SidebarAccountControlMetrics[.]contentInset\)"), ""),
+        (re.compile(r"[.]buttonStyle\([.]plain\)(\n *[.]onModalHover [{] isMainHovering)"),
+         lambda m: '.buttonStyle(.plain)\n            .accessibilityLabel("\\(displayName), \\(subtitle)")' + m.group(1)),
+        (re.compile(r"ComposerActionButton\(\n *icon: Image\(systemName: \"gearshape[.]fill\"\).*?\n            \)\n", re.S),
+         """Button { openSettings() } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: SidebarAccountControlMetrics.settingsIconSize))
+                    .frame(width: SidebarAccountControlMetrics.settingsDiameter, height: SidebarAccountControlMetrics.settingsDiameter)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .onHover { isSettingsHovering = $0 }
+"""),
+        (re.compile(r"([.]glassEffect\([.]regular, in: shape\)\n)(        [.]animation)"),
+         lambda m: m.group(1) + """        .overlay(alignment: .leading) {
+            accountAvatar.allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .padding(.top, (SidebarAccountControlMetrics.avatarSize - height) / 2)
+""" + m.group(2)),
+        (re.compile(r"indicatorSize: InterfaceScale[.]metric\(10\)"), "indicatorSize: InterfaceScale.metric(16)"),
+    ],
     "ChannelSidebarView.swift": [
         # Colours resolved for the unread dots don't follow the device into dark mode,
         # and glass dims .primary, so the dots take the system's own label colour.

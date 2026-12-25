@@ -83,6 +83,70 @@ import Testing
     await session.stop()
 }
 
+@Test func `a connection check ends the wait to reconnect`() async throws {
+    let first = FakeGatewaySocket()
+    let second = FakeGatewaySocket()
+    let transport = FakeGatewayTransport(sockets: [first, second])
+    let session = makeGatewaySession(
+        transport: transport, clock: ContinuousGatewayClock(), randomValues: [], backoffBase: .seconds(600), backoffCap: .seconds(600)
+    )
+    await session.connect()
+    #expect(await eventually { await transport.connectionCount == 1 })
+    await first.terminate(code: nil)
+    #expect(await eventually { await session.snapshot().state == .backingOff(attempt: 1) })
+    // The wait starts just after the state changes, so an early check may find nothing to end.
+    #expect(await eventually {
+        await session.checkConnection(networkChanged: false)
+        return await transport.connectionCount == 2
+    })
+    await session.stop()
+}
+
+@Test func `a connection check replaces a silent socket and keeps an answering one`() async throws {
+    let first = FakeGatewaySocket()
+    let second = FakeGatewaySocket()
+    let transport = FakeGatewayTransport(sockets: [first, second])
+    let clock = ManualGatewayClock()
+    let session = makeGatewaySession(transport: transport, clock: clock, randomValues: [0.5, 0.5])
+    await session.connect()
+    await first.push(envelope(op: 10, data: .object(["heartbeat_interval": .number(40000)])))
+    await first.push(envelope(op: 0, data: .object([
+        "session_id": .string("one"), "resume_gateway_url": .string("wss://resume.discord.gg")
+    ]), sequence: 1, eventName: "READY"))
+    #expect(await eventually { await session.snapshot().state == .ready })
+
+    await session.checkConnection(networkChanged: false)
+    #expect(await session.snapshot().awaitingHeartbeatACK)
+    await first.push(envelope(op: 11, data: .null))
+    #expect(await eventually { await !(session.snapshot().awaitingHeartbeatACK) })
+    #expect(await eventually { await clock.activeDurations.contains { seconds($0) == 5 } })
+    await clock.advance(durationMatching: 5)
+    #expect(await eventually { await !clock.activeDurations.contains { seconds($0) == 5 } })
+    #expect(await first.closeCodes.isEmpty)
+
+    await session.checkConnection(networkChanged: false)
+    #expect(await eventually { await clock.activeDurations.contains { seconds($0) == 5 } })
+    await clock.advance(durationMatching: 5)
+    // It resumes at once, without waiting out a backoff first.
+    #expect(await eventually { await transport.connectionCount == 2 })
+    #expect(await first.closeCodes == [4000])
+    #expect(await transport.connectedURLs.last?.host == "resume.discord.gg")
+    await session.stop()
+}
+
+@Test func `a network change restarts a handshake under way`() async throws {
+    let first = FakeGatewaySocket()
+    let transport = FakeGatewayTransport(sockets: [first, FakeGatewaySocket()])
+    let session = makeGatewaySession(transport: transport, clock: ManualGatewayClock(), randomValues: [])
+    await session.connect()
+    #expect(await eventually { await session.snapshot().state == .awaitingHello })
+    await session.checkConnection(networkChanged: false)
+    #expect(await transport.connectionCount == 1)
+    await session.checkConnection(networkChanged: true)
+    #expect(await eventually { await transport.connectionCount == 2 })
+    await session.stop()
+}
+
 @Test func `heartbeat uses latest sequence ACK and missed ACK recovers exactly once`() async throws {
     let first = FakeGatewaySocket()
     let second = FakeGatewaySocket()
@@ -692,9 +756,10 @@ func `oversized gateway payload reports size and stops without retry`(textMessag
 
 private func makeGatewaySession(
     transport: FakeGatewayTransport,
-    clock: ManualGatewayClock,
+    clock: any GatewayClock,
     randomValues: [Double],
     maximumReconnectAttempts: Int = 8,
+    backoffBase: Duration = .seconds(1),
     backoffCap: Duration = .seconds(60),
     apiDiagnostics: DiscordAPIDiagnosticStore = .shared
 ) -> GatewaySession {
@@ -707,6 +772,7 @@ private func makeGatewaySession(
             identifyPayload: identify,
             token: "test-token",
             maximumReconnectAttempts: maximumReconnectAttempts,
+            backoffBase: backoffBase,
             backoffCap: backoffCap
         ),
         transport: transport,

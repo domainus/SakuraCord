@@ -397,6 +397,11 @@ public actor DiscordRESTProvider: PendingCredentialChatProvider {
             active: isFocused,
             heartbeatSession: heartbeat.session
         )
+        if isFocused { await checkConnection(networkChanged: false) }
+    }
+
+    public func checkConnection(networkChanged: Bool) async {
+        await gatewaySession?.checkConnection(networkChanged: networkChanged)
     }
 
     #if DEBUG

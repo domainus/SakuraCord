@@ -199,6 +199,8 @@ actor GatewaySession {
     private var diagnosticIncident = NSUUID()
     private var lifecycleTask: Task<Void, Never>?
     private var heartbeatTask: Task<Void, Never>?
+    private var backoffTask: Task<Void, Never>?
+    private var connectionCheckTask: Task<Void, Never>?
     private var generation = 0
     private var intentionallyStopped = false
     private var handshakeSentGeneration: Int?
@@ -262,6 +264,8 @@ actor GatewaySession {
         lifecycleTask = nil
         heartbeatTask?.cancel()
         heartbeatTask = nil
+        connectionCheckTask?.cancel()
+        connectionCheckTask = nil
         let activeSocket = socket
         socket = nil
         await activeSocket?.close(code: 1000)
@@ -298,7 +302,9 @@ actor GatewaySession {
             if sessionChanged {
                 try await sendTimeSpentSessionUpdate()
             }
-            try await sendHeartbeat(generation: generation, restartCadence: false)
+            // A heartbeat that came due while the system had the app suspended would
+            // follow at once and take this one's pending reply for a missed one.
+            try await sendHeartbeat(generation: generation, restartCadence: becameActive)
         } catch {
             apiDiagnostics.recordWebSocketFailure(
                 transport: "gateway",
@@ -306,6 +312,50 @@ actor GatewaySession {
                 error: error, incident: incident
             )
         }
+    }
+
+    /// Finds out at once whether the connection survived the app being suspended or the
+    /// network changing, either of which can end it without an error. Otherwise only the
+    /// next heartbeat would tell, and a wait to reconnect could last another minute.
+    func checkConnection(networkChanged: Bool) async {
+        switch state {
+        case .backingOff:
+            guard let backoffTask else { return }
+            reconnectAttempts = 0
+            backoffTask.cancel()
+        case .connecting, .awaitingHello, .identifying, .resuming:
+            // A handshake begun on the previous network waits for a reply that can't come.
+            if networkChanged { await reconnectNow() }
+        case .ready:
+            if !awaitingHeartbeatACK {
+                do {
+                    try await sendHeartbeat(generation: generation, restartCadence: true)
+                } catch {
+                    await reconnectNow()
+                    return
+                }
+            }
+            connectionCheckTask?.cancel()
+            connectionCheckTask = Task { [weak self, clock] in
+                do { try await clock.sleep(for: Self.connectionCheckTimeout) } catch { return }
+                guard !Task.isCancelled else { return }
+                await self?.finishConnectionCheck()
+            }
+        case .disconnected, .stopped:
+            break
+        }
+    }
+
+    private static let connectionCheckTimeout: Duration = .seconds(5)
+
+    private func finishConnectionCheck() async {
+        if state == .ready, awaitingHeartbeatACK { await reconnectNow() }
+    }
+
+    private func reconnectNow() async {
+        guard let socket else { return }
+        forcedOutcome = .reconnectImmediately(preserveSession: true)
+        await socket.close(code: 4000)
     }
 
     func announceDesktopSession() async throws {
@@ -463,6 +513,8 @@ actor GatewaySession {
         defer {
             heartbeatTask?.cancel()
             heartbeatTask = nil
+            connectionCheckTask?.cancel()
+            connectionCheckTask = nil
             awaitingHeartbeatACK = false
             heartbeatInterval = nil
             if generation == activeGeneration {
@@ -788,12 +840,12 @@ actor GatewaySession {
         let baseSeconds = durationSeconds(configuration.backoffBase) * pow(2, Double(exponent))
         let cappedSeconds = min(baseSeconds, durationSeconds(configuration.backoffCap))
         let jitter = await 0.8 + (max(0, min(random.unitInterval(), 0.999_999)) * 0.4)
-        do {
-            try await clock.sleep(for: .seconds(cappedSeconds * jitter))
-            return isActive(activeGeneration)
-        } catch {
-            return false
-        }
+        // A task of its own, so that checkConnection can end the wait early.
+        let wait = Task { [clock] in _ = try? await clock.sleep(for: .seconds(cappedSeconds * jitter)) }
+        backoffTask = wait
+        await withTaskCancellationHandler { await wait.value } onCancel: { wait.cancel() }
+        backoffTask = nil
+        return isActive(activeGeneration)
     }
 
     private func classify(closeCode: Int?) -> ConnectionOutcome {

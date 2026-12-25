@@ -66,7 +66,14 @@ open class NSScrollView: UIScrollView, UIScrollViewDelegate, @unchecked Sendable
         if ak_insetsForBars { insetForBars() }
         tile()
         syncContentSize()
+        // A document that draws only its visible part has to hear that more of it shows.
+        if laidOutSize != bounds.size {
+            laidOutSize = bounds.size
+            documentView?.setNeedsLayout()
+        }
     }
+
+    private var laidOutSize = CGSize.zero
 
     public var ak_homeIndicatorOverlap: CGFloat {
         guard let window else { return 0 }

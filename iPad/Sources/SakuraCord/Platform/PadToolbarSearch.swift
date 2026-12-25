@@ -32,7 +32,10 @@ struct ToolbarSearchFieldMetrics: Equatable {
 final class PadToolbarSearch {
     static let shared = PadToolbarSearch()
 
-    var isVisible = false
+    var isOffered = false
+    /// A phone's conversation header has no room for the field; its menu opens it.
+    var waitsInMenu = false
+    var isVisible: Bool { isOffered && !waitsInMenu }
     /// Fades as a thread pane moves over the field.
     var alpha: CGFloat = 1
     var metrics = ToolbarSearchFieldMetrics.zero
@@ -54,7 +57,7 @@ struct ToolbarSearchFieldController: View {
         Color.clear
             .frame(width: 0, height: 0)
             .onChange(of: isToolbarItemVisible, initial: true) { _, isVisible in
-                PadToolbarSearch.shared.isVisible = isVisible
+                PadToolbarSearch.shared.isOffered = isVisible
             }
             .onChange(of: PadToolbarSearch.shared.metrics) { _, metrics in
                 changed(metrics)
@@ -82,12 +85,26 @@ struct PadToolbarSearchField: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        if PadToolbarSearch.shared.isVisible {
-            field
-        } else {
-            Color.clear
-                .frame(width: 1, height: 1)
-                .background { PadSearchFieldAnchor(isFocused: false, endEditing: {}, deleteLastToken: { false }) }
+        Group {
+            if PadToolbarSearch.shared.isVisible {
+                field
+            } else {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .background { PadSearchFieldAnchor(isFocused: false, endEditing: {}, deleteLastToken: { false }) }
+            }
+        }
+        .onChange(of: waitsInMenu, initial: true) { _, waits in PadToolbarSearch.shared.waitsInMenu = waits }
+    }
+
+    private var waitsInMenu: Bool {
+        let search = model.messageSearch
+        guard PadLayout.isPhoneSized, model.showsConversationWorkspace,
+              !search.isInputFocused, search.queryText.isEmpty, search.tokens.isEmpty
+        else { return false }
+        return switch model.workspacePresentation.primary {
+        case .channel, .fullWidthThread: true
+        case .guildPage, .friends: false
         }
     }
 
@@ -103,7 +120,7 @@ struct PadToolbarSearchField: View {
         let wantsFocus = friendsSearch ? friends.isSearchFocused
             : local ? onboarding.isChannelSearchFocused : search.isInputFocused
         let layout = PadLayout.forModel(model)
-        let isCollapsed = layout.collapsesSearch && !isFocused && text.isEmpty && tokens.isEmpty
+        let isCollapsed = layout.collapsesSearch && !isFocused && !wantsFocus && text.isEmpty && tokens.isEmpty
         return HStack(spacing: isCollapsed ? 0 : 6) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 18, weight: .semibold))

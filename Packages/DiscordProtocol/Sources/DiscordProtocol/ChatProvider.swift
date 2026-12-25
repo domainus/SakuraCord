@@ -400,6 +400,8 @@ public protocol ChatProvider: Sendable {
     func ringPrivateCall(channelID: ChannelID, recipients: [UserID]?) async throws
     func stopRingingPrivateCall(channelID: ChannelID, recipients: [UserID]) async throws
     func updateClientAppState(isFocused: Bool) async
+    /// Checks the live connection now and reconnects without delay if it was lost.
+    func checkConnection(networkChanged: Bool) async
     /// The app's human-solving presentation for challenges on any route.
     func setCaptchaHandler(_ handler: @escaping DiscordCaptchaHandler) async
     func eventStream() async -> AsyncStream<ClientEvent>
@@ -660,6 +662,7 @@ public extension ChatProvider {
     }
 
     func updateClientAppState(isFocused: Bool) async {}
+    func checkConnection(networkChanged: Bool) async {}
 
     func setCaptchaHandler(_ handler: @escaping DiscordCaptchaHandler) async {}
 

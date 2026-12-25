@@ -48,6 +48,7 @@ final class PadLayout {
         }
     }
 
+    static let navigationBarHeight: CGFloat = 54
     static var isPhoneSized: Bool { windowWidth < 600 }
     static var homeIndicatorHeight: CGFloat { NSApplication.shared.keyWindow?.safeAreaInsets.bottom ?? 0 }
     static var windowTopInset: CGFloat { NSApplication.shared.keyWindow?.safeAreaInsets.top ?? 0 }
@@ -75,7 +76,7 @@ final class PadLayout {
         guard width > 0 else { return }
         let collapses = width < ChatChromeMetrics.memberListWidth + InterfaceScale.metric(340)
         if collapsesSearch != collapses { collapsesSearch = collapses }
-        let expanded = min(ChatChromeMetrics.toolbarSearchMaximumFieldWidth, max(160, width - 212))
+        let expanded = min(ChatChromeMetrics.toolbarSearchMaximumFieldWidth, max(160, width - (Self.isPhoneSized ? 96 : 212)))
         if expandedSearchWidth != expanded { expandedSearchWidth = expanded }
 
         let narrow = Self.isNarrow(width)
@@ -156,6 +157,23 @@ struct PadSidebarButtonRemoval: UIViewRepresentable {
 
     func makeUIView(context _: Context) -> Probe { Probe() }
     func updateUIView(_: Probe, context _: Context) {}
+}
+
+/// Runs the server list up beside the sidebar's title, to just below the status bar and,
+/// where iPadOS shows them, the window's own buttons.
+struct PadFullHeightRail: ViewModifier {
+    @State private var topInset = Self.windowTopInset
+
+    private static var windowTopInset: CGFloat {
+        NSApplication.shared.keyWindow?.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top ?? 0
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaPadding(.top, topInset)
+            .ignoresSafeArea(.container, edges: .top)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { _ in topInset = Self.windowTopInset }
+    }
 }
 
 /// A row of a settings grid. A phone is too narrow for two columns of checkboxes, and a

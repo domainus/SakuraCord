@@ -187,8 +187,9 @@ extension AppModel {
         await notificationService.authorizationStatus()
     }
 
-    func refreshDockBadge() {
-        let count: Int? = switch notificationPreferences.dockBadgeStyle {
+    /// The number the app's badge shows; nil when the badge is off.
+    var dockBadgeCount: Int? {
+        switch notificationPreferences.dockBadgeStyle {
         case .mentions:
             AppPerformanceSignposts.measureSync("UnreadDockBadgeProjection") {
                 readState.totalMentions
@@ -197,6 +198,10 @@ extension AppModel {
             readState.unreadPresentationProjection().unreadConversationCount
         case .off: nil
         }
+    }
+
+    func refreshDockBadge() {
+        let count = dockBadgeCount
         notificationService.setDockBadge(
             count ?? 0,
             enabled: count != nil
