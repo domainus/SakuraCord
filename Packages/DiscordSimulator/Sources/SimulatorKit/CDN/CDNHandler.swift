@@ -35,7 +35,22 @@ public final class CDNHandler: Sendable {
     private func response(_ request: HTTPRequest, _ data: Data, contentType: String) -> HTTPResponse {
         var response = HTTPResponse.bytes(200, request.method == "HEAD" ? Data() : data, contentType: contentType)
         response.headers.append(("Cache-Control", "public, max-age=31536000"))
+        response.headers.append(("Accept-Ranges", "bytes"))
+        // iOS only plays video from a server that answers byte ranges.
+        guard request.method == "GET", let range = Self.byteRange(request.header("Range"), count: data.count) else { return response }
+        response.status = 206
+        response.headers.append(("Content-Range", "bytes \(range.lowerBound)-\(range.upperBound - 1)/\(data.count)"))
+        response.body = Data(data.dropFirst(range.lowerBound).prefix(range.count))
         return response
+    }
+
+    /// A single `bytes=first-last` or `bytes=first-` range; anything else gets the whole file.
+    private static func byteRange(_ header: String?, count: Int) -> Range<Int>? {
+        guard let header, header.hasPrefix("bytes=") else { return nil }
+        let ends = header.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
+        guard ends.count == 2, let first = Int(ends[0]), first < count else { return nil }
+        let last = min(Int(ends[1]) ?? count - 1, count - 1)
+        return first <= last ? first ..< last + 1 : nil
     }
 
     /// Assets are keyed by their hash, so the hash seeds the generator and the
