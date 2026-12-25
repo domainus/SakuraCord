@@ -43,7 +43,19 @@ struct RemoteAuthTests {
         #expect(fingerprint == RemoteAuthGateway.base64URL(Data(SHA256.hash(data: spki))))
 
         let me = try #require(await simulator.world.primaryUserID)
-        try await simulator.hub.remoteAuth.phone(fingerprint: fingerprint, userID: me, approve: true)
+        // The phone's own requests: scan the code, then approve it.
+        let phoneToken = try #require(await simulator.world.tokens.first { $0.value == me }?.key)
+        func post(_ path: String, _ body: JSON) async throws -> (JSON?, Int) {
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:\(simulator.port(.api))/api/v9/users/@me/remote-auth\(path)")!)
+            request.httpMethod = "POST"
+            request.setValue(phoneToken, forHTTPHeaderField: "Authorization")
+            request.httpBody = body.data()
+            let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+            return (try? JSON.parse(data), (response as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        #expect(try await post("", ["fingerprint": "unknown"]).1 == 404)
+        let handshake = try #require(try await post("", ["fingerprint": .string(fingerprint ?? "")]).0?["handshake_token"]?.stringValue)
+        #expect(try await post("/finish", ["handshake_token": .string(handshake)]).1 == 204)
         let summary = String(bytes: try decrypt(try await receive()["encrypted_user_payload"]?.stringValue), encoding: .utf8) ?? ""
         #expect(summary.hasPrefix("\(me):0:"))
         let ticket = try #require(try await receive()["ticket"]?.stringValue)

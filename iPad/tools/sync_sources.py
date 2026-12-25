@@ -399,6 +399,12 @@ FILE_RULES = {
                 content: .action { padCall(channel, withVideo: true) }
             ))
         }
+        if PadCatchUp.isAvailable {
+            entries.append(ActionMenuEntry(
+                id: "catch-up", title: "Catch Me Up", systemImage: "text.line.3.summary",
+                content: .action { [model] in PadCatchUp.present(model: model) }
+            ))
+        }
         entries.append(ActionMenuEntry(
             id: "members", title: "Members", systemImage: "person.2", content: .action(model.toggleMemberInspector)
         ))
@@ -463,6 +469,7 @@ FILE_RULES = {
     private func padWindowWidthChanged(_ width: CGFloat) {
         guard width > 0 else { return }
         padWindowWidth = width
+        PadLayout.windowWidthChanged(width)
         let isNarrow = Self.padIsNarrow(width)
         guard isNarrow != padWindowIsNarrow else { return }
         padWindowIsNarrow = isNarrow
@@ -544,6 +551,28 @@ FILE_RULES = {
     "ToolbarObscuredScrollerInset.swift": [
         (re.compile(r"frameInWindow[.]maxY - window[.]contentLayoutRect[.]maxY"), "UIWindow.ak_toolbarBottomY - frameInWindow.minY"),
         (re.compile(r"styleMask[.]contains\([.]fullSizeContentView\) && locationInWindow[.]y > contentLayoutRect[.]maxY"), "locationInWindow.y < UIWindow.ak_toolbarBottomY"),
+    ],
+    "PrivacySafetySettingsPage.swift": [
+        (re.compile(r"(                PrivacyDiscordActivitySection\()"), r"                PadPrivacySection()\n\1"),
+    ],
+    "AccountDevicesSettingsPage.swift": [
+        (re.compile(r"(        SettingsForm [{]\n)"), lambda m: m.group(1) + """            Section {
+                Button("Scan QR Code…", systemImage: "qrcode.viewfinder") { PadQRSignInSheet.present(model: model) }
+            } footer: {
+                Text("Log in on a computer by scanning the code on its login page.")
+            }
+"""),
+        (re.compile(r"(struct AccountDevicesSettingsPage: View [{]\n)"), r"\1    let model: AppModel\n"),
+    ],
+    "MyAccountSettingsPage.swift": [
+        (re.compile(r"AccountDevicesSettingsPage\(accountState"), "AccountDevicesSettingsPage(model: model, accountState"),
+    ],
+    # Links lose their tracking parameters on the way out.
+    "AppModelOutgoing.swift": [
+        (re.compile(r"(let outgoing = SendMessageDraft\(\s*channelID: channelID,\s*)content: content"), r"\1content: PadLinkCleaner.outgoing(content)"),
+    ],
+    "AppModelThreads.swift": [
+        (re.compile(r"(let draft = SendMessageDraft\(\s*channelID: thread[.]id,\s*)content: content"), r"\1content: PadLinkCleaner.outgoing(content)"),
     ],
     "NativeForumBoardView.swift": [
         (re.compile(r"(    private func updateTopInset\(\) [{]\n        guard let window else [{] return [}]\n)"), lambda m: m.group(1) + "        contentInset.bottom = ak_homeIndicatorOverlap\n"),
@@ -794,7 +823,7 @@ FILE_RULES = {
         (re.compile(r"\n *// The toolbar re-hosts its search field, in fresh glass, whenever.*?for name in \[NSToolbar[^\n]*[{].*?\n        [}]\n", re.S), "\n"),
         (re.compile(r"    @objc private func toolbarItemsDidChange\(.*?\n    [}]\n", re.S), ""),
         (re.compile(r"private var measuredLeadingControlsMaxX: CGFloat [{].*?\n    [}]\n", re.S),
-         "private var measuredLeadingControlsMaxX: CGFloat { PadLayout.isPhoneSized ? 70 : 120 }\n"),
+         "private var measuredLeadingControlsMaxX: CGFloat { (PadLayout.isPhoneSized ? 70 : 120) + PadLayout.windowControlsWidth }\n"),
         (re.compile(r"private var searchItemView: NSView[?] [{].*?\n    [}]\n", re.S), "private var searchItemView: NSView? { nil }\n"),
         (re.compile(r"private var searchFieldMinX: CGFloat[?] [{].*?\n    [}]\n", re.S),
          """private var searchFieldMinX: CGFloat? {
@@ -1131,6 +1160,22 @@ FILE_RULES = {
         (re.compile(r"(focusRequestIsScheduled = true\s*)Task [{] @MainActor \[weak self\] in"), lambda m: f"{m.group(1)}Task<Void, Never> {{ @MainActor [weak self] in"),
     ],
     "NativeTimelineMessageMenu.swift": [
+        (re.compile(r"(        appendApplicationCommandMenu\(to: menu, row: row, targetsAuthor: targetsAuthor\)\n)(        return menu\n    [}]\n)"),
+         lambda m: m.group(1) + "        appendPadActions(to: menu, message: row.message, index: index)\n" + m.group(2) + """
+    private func appendPadActions(to menu: NSMenu, message: Message, index: Int) {
+        guard message.outboxState == .confirmed, !message.content.isEmpty else { return }
+        let copy = menu.items.firstIndex { $0.title == "Copy Text" }.map { $0 + 1 } ?? menu.items.count
+        menu.insertItem(actionItem("Select Text…", systemImage: "selection.pin.in.out") {
+            PadSheets.present(detents: [.medium(), .large()]) { PadSelectTextSheet(text: message.padReadableText) }
+        }, at: copy)
+        guard messageInteractionContext == .conversation, PadCatchUp.isAvailable else { return }
+        menu.insertItem(actionItem("Summarize Below", systemImage: "text.line.3.summary") { [weak self] in
+            guard let self, let start = items.firstIndex(where: { if case let .message(row, _, _) = $0 { row.message.id == message.id } else { false } })
+            else { return }
+            PadCatchUp.present(items[start...].compactMap { if case let .message(row, _, _) = $0 { row.message } else { nil } })
+        }, at: copy + 1)
+    }
+"""),
         (re.compile(r"(self[?][.]saveMedia\(item, to: [.]defaultFolder\)\n                [}])"),
          lambda m: m.group(1) + ",\n                saveToPhotos: item.isPhotoOrVideo ? { [weak self] in self?.saveMedia(item, to: .photos) } : nil"),
         (re.compile(r"(    override func menu\(for event: NSEvent\) -> NSMenu[?] [{])"), lambda m: """    override func contextMenuPreview(at point: CGPoint) -> UIView? {
@@ -1169,6 +1214,32 @@ FILE_RULES = {
     # Choosing a row leaves a sidebar that fills the window, also when the row is already selected.
     # The avatar stands out of a slimmer-looking bar that holds only the name and a plain gear.
     "AccountControlView.swift": [
+        (re.compile(r"(                    accountActivated: [{]\n *isYouPopoverPresented = false\n *[}]\n)( *\)\n *[}]\)\n)"),
+         lambda m: m.group(1).rstrip("\n") + """,
+                    scanCode: {
+                        isYouPopoverPresented = false
+                        Task {
+                            // The sheet can't open from a popover that is closing.
+                            try? await Task.sleep(for: .milliseconds(500))
+                            PadQRSignInSheet.present(model: model)
+                        }
+                    }
+""" + m.group(2)),
+        (re.compile(r"(    let accountActivated: \(\) -> Void\n)(\n    @State private var isStatusPopoverPresented)"), r"\1    let scanCode: () -> Void\n\2"),
+        (re.compile(r"(                    accountActivated: accountActivated\n *\)\n            [}]\n)"),
+         lambda m: m.group(1) + """
+            Button(action: scanCode) {
+                HStack(spacing: InterfaceScale.metric(10)) {
+                    Image(systemName: "qrcode.viewfinder").frame(width: InterfaceScale.metric(18))
+                    Text("Scan QR Code")
+                    Spacer()
+                }
+                .frame(height: InterfaceScale.metric(38))
+                .padding(.horizontal, InterfaceScale.metric(8))
+                .contentShape(.rect)
+            }
+            .buttonStyle(PopoverRowButtonStyle())
+"""),
         # A glass container draws its glass over everything else in it, the avatar included.
         (re.compile(r"GlassEffectContainer\(spacing: SidebarAccountControlMetrics[.]surfaceSpacing\) [{]"), "Group {"),
         (re.compile(r"static var avatarSize: CGFloat [{] InterfaceScale[.]metric\(32\) [}]"), "static var avatarSize: CGFloat { InterfaceScale.metric(60) }"),
@@ -1313,6 +1384,8 @@ FILE_RULES = {
          lambda m: m.group(1) + m.group(3) + m.group(2)),
     ],
     "MemberProfilePopover.swift": [
+        # A popover taller than the window is cut off, and its last rows can't be scrolled to.
+        (re.compile(r"(contentHeight [+] surfaceInset [*] 2,\s*)maximumPopoverHeight"), r"\1PadLayout.fitHeight(maximumPopoverHeight, margin: 110)"),
         (re.compile(r"[.]frame\(width: Self[.]preferredWidth, height: maximumPopoverHeight, alignment: [.]top\)"), ".frame(width: Self.preferredWidth).frame(maxHeight: maximumPopoverHeight, alignment: .top)"),
     ],
 }

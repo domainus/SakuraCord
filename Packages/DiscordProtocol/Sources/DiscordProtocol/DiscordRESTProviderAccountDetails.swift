@@ -29,4 +29,31 @@ public extension DiscordRESTProvider {
         return response.userSessions.map { $0.domain(currentSessionIDHash: currentAuthSessionIDHash) }
             .sorted { ($0.lastUsedAt ?? .distantPast) > ($1.lastUsedAt ?? .distantPast) }
     }
+
+    func beginRemoteSignIn(fingerprint: String) async throws -> String {
+        guard currentUser != nil, !requestSafetyCircuitIsOpen else { throw ChatProviderError.unauthenticated }
+        let response: RemoteSignInHandshakeDTO = try await request(
+            "/users/@me/remote-auth", method: "POST", body: ["fingerprint": .string(fingerprint)],
+            mapFailure: { status, _ in
+                status == 400 || status == 404
+                    ? ChatProviderError.invalidRequest("This code has expired. Refresh it on your other device, then scan it again.") : nil
+            }
+        )
+        return response.handshakeToken
+    }
+
+    func finishRemoteSignIn(handshakeToken: String) async throws {
+        try await requestEmpty("/users/@me/remote-auth/finish", method: "POST", body: [
+            "handshake_token": .string(handshakeToken), "temporary_token": .bool(false),
+        ])
+    }
+
+    func cancelRemoteSignIn(handshakeToken: String) async throws {
+        try await requestEmpty("/users/@me/remote-auth/cancel", method: "POST", body: ["handshake_token": .string(handshakeToken)])
+    }
+}
+
+private struct RemoteSignInHandshakeDTO: Decodable {
+    let handshakeToken: String
+    enum CodingKeys: String, CodingKey { case handshakeToken = "handshake_token" }
 }

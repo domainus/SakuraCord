@@ -57,7 +57,9 @@ struct SakuraCordApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .background: PadBackgroundTime.begin()
+            case .background:
+                PadBackgroundTime.begin()
+                PadAppLock.shared.lock()
             case .active: PadBackgroundTime.end()
             default: break
             }
@@ -126,6 +128,7 @@ private struct PadWindowRoot: View {
             if let model { content(model) }
         }
         .background { PadWindowProbe { window = $0 } }
+        .modifier(PadAppLockCover(window: window))
         .onAppear {
             if model == nil { model = PadWindowModels.claim(primary: primary) }
         }

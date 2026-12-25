@@ -68,6 +68,10 @@ public protocol ChatProvider: Sendable {
     func members(withRole roleID: RoleID, in guildID: GuildID) async throws -> RoleMemberResult
     func accountDetails() async throws -> AccountDetails
     func accountDevices() async throws -> [AccountDevice]
+    /// Tells the device showing this sign-in QR code who scanned it. The returned token answers it.
+    func beginRemoteSignIn(fingerprint: String) async throws -> String
+    func finishRemoteSignIn(handshakeToken: String) async throws
+    func cancelRemoteSignIn(handshakeToken: String) async throws
     func profile(for userID: UserID, in guildID: GuildID?) async throws -> UserProfile
     func profileEditingSnapshot(in scope: ProfileEditingScope) async throws -> ProfileEditingSnapshot
     func cachedProfileEditingSnapshot(in scope: ProfileEditingScope) async throws -> ProfileEditingSnapshot?
@@ -505,6 +509,16 @@ public extension ChatProvider {
     func accountDevices() async throws -> [AccountDevice] {
         throw ChatProviderError.invalidRequest("Logged-in devices are unavailable for this session.")
     }
+
+    func beginRemoteSignIn(fingerprint: String) async throws -> String {
+        throw ChatProviderError.invalidRequest("QR code sign-in is unavailable for this session.")
+    }
+
+    func finishRemoteSignIn(handshakeToken: String) async throws {
+        throw ChatProviderError.invalidRequest("QR code sign-in is unavailable for this session.")
+    }
+
+    func cancelRemoteSignIn(handshakeToken: String) async throws {}
 
     func profileWidgetCatalogue(developer: Bool) async throws -> [ProfileApplicationWidget] {
         throw ChatProviderError.invalidRequest("Application widgets are unavailable for this session.")

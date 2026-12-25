@@ -23,6 +23,17 @@ enum SignInRoutes {
         routes["POST /api/v9/users/@me/remote-auth/login"] = { context in
             .json(try await remoteAuth.exchange(ticket: try context.json["ticket"]?.stringValue ?? ""))
         }
+        // The phone's side: scan, then approve or cancel.
+        routes["POST /api/v9/users/@me/remote-auth"] = { context in
+            .json(try await remoteAuth.scan(fingerprint: try context.json["fingerprint"]?.stringValue ?? "", userID: context.userID))
+        }
+        for (answer, approve) in [("finish", true), ("cancel", false)] {
+            routes["POST /api/v9/users/@me/remote-auth/\(answer)"] = { context in
+                try await remoteAuth.answer(handshake: try context.json["handshake_token"]?.stringValue ?? "",
+                                            userID: context.userID, approve: approve)
+                return .empty
+            }
+        }
     }
 }
 

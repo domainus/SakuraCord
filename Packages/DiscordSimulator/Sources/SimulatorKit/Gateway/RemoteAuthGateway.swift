@@ -31,6 +31,9 @@ public actor RemoteAuthGateway {
     /// Approved logins waiting for the ticket exchange.
     private var tickets: [String: (userID: Snowflake, publicKey: SecKey)] = [:]
 
+    /// Scanned codes waiting for the phone's answer.
+    private var handshakes: [String: (fingerprint: String, userID: Snowflake)] = [:]
+
     public init(world: World, log: SimulatorLog, seed: UInt64) {
         self.world = world
         self.log = log
@@ -115,6 +118,24 @@ public actor RemoteAuthGateway {
             await send(["op": "cancel"], to: session)
         }
         await session.connection.close(code: 1000, reason: "")
+    }
+
+    /// `POST /users/@me/remote-auth`: a signed-in phone scanned this code.
+    func scan(fingerprint: String, userID: Snowflake) async throws -> JSON {
+        guard pending[fingerprint] != nil else { throw WorldError(status: 404, code: 10012, message: "Unknown remote auth session") }
+        try await phone(fingerprint: fingerprint, userID: userID, approve: nil)
+        let handshake = random.urlSafeString(43)
+        handshakes[handshake] = (fingerprint, userID)
+        return .object(JSONObject([("handshake_token", .string(handshake))]))
+    }
+
+    /// `POST /users/@me/remote-auth/finish` and `/cancel`.
+    func answer(handshake: String, userID: Snowflake, approve: Bool) async throws {
+        guard let scanned = handshakes[handshake], scanned.userID == userID else {
+            throw WorldError(status: 404, code: 10012, message: "Unknown remote auth session")
+        }
+        handshakes[handshake] = nil
+        try await phone(fingerprint: scanned.fingerprint, userID: userID, approve: approve)
     }
 
     /// `POST /users/@me/remote-auth/login`: the ticket buys the account's token, encrypted to the QR code's key.

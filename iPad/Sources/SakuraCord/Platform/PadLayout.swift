@@ -49,8 +49,26 @@ final class PadLayout {
     }
 
     static let navigationBarHeight: CGFloat = 54
-    static var isPhoneSized: Bool { windowWidth < 600 }
+    /// Observed, so views change style when an iPadOS window is resized across it.
+    static var isPhoneSized: Bool {
+        _ = phoneSize.isReported
+        return windowWidth < 600
+    }
+
+    @Observable final class PhoneSize { var isReported = false }
+    private static let phoneSize = PhoneSize()
+
+    static func windowWidthChanged(_ width: CGFloat) {
+        if phoneSize.isReported != (width < 600) { phoneSize.isReported.toggle() }
+    }
+
     static var homeIndicatorHeight: CGFloat { NSApplication.shared.keyWindow?.safeAreaInsets.bottom ?? 0 }
+    /// The room iPadOS's own window buttons take from the front of the toolbar.
+    static var windowControlsWidth: CGFloat {
+        guard UIDevice.current.userInterfaceIdiom == .pad, let window = NSApplication.shared.keyWindow else { return 0 }
+        return max(0, window.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal)).left - window.safeAreaInsets.left)
+    }
+
     static var windowTopInset: CGFloat { NSApplication.shared.keyWindow?.safeAreaInsets.top ?? 0 }
 
     /// A window where the sidebar and the conversation take turns.

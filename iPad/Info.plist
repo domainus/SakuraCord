@@ -23,7 +23,9 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>SakuraCord uses the camera for video calls.</string>
+	<string>SakuraCord uses the camera for video calls and to scan login codes.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>SakuraCord can use Face ID to unlock the app.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>SakuraCord uses the microphone for voice channels and calls.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

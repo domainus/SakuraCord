@@ -60,6 +60,35 @@ struct AccountDetailsContractTests {
         await provider.disconnect()
         await #expect(throws: ChatProviderError.self) { try await provider.accountDetails() }
     }
+
+    @Test func `answering a scanned sign-in code posts the handshake it was given`() async throws {
+        let capture = RequestRecorder(RemoteSignInURLProtocol.captured)
+        let provider = stubbedProvider(RemoteSignInURLProtocol.self, token: capture.id)
+        await #expect(throws: ChatProviderError.unauthenticated) { try await provider.beginRemoteSignIn(fingerprint: "code") }
+        await provider.receiveGatewayDispatchForTesting(name: "READY", data: try JSONDecoder().decode(JSONValue.self, from: Data(
+            #"{"user":{"id":"1","username":"nova"},"guilds":[],"private_channels":[],"users":[]}"#.utf8
+        )))
+        #expect(try await provider.beginRemoteSignIn(fingerprint: "code") == "handshake")
+        try await provider.finishRemoteSignIn(handshakeToken: "handshake")
+        try await provider.cancelRemoteSignIn(handshakeToken: "handshake")
+        #expect(capture.requests.map(\.path) == ["", "/finish", "/cancel"].map { "/api/v9/users/@me/remote-auth" + $0 })
+        #expect(capture.requests.allSatisfy { $0.method == "POST" })
+        await provider.disconnect()
+    }
+}
+
+private final class RemoteSignInURLProtocol: URLProtocol, @unchecked Sendable {
+    static let captured = Notification.Name("RemoteSignInCapturedRequest")
+    override static func canInit(with request: URLRequest) -> Bool { true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        NotificationCenter.default.post(name: Self.captured, object: request)
+        let begins = request.url?.lastPathComponent == "remote-auth"
+        respond(status: begins ? 200 : 204, body: Data((begins ? #"{"handshake_token":"handshake"}"# : "").utf8))
+    }
+
+    override func stopLoading() {}
 }
 
 private final class AccountReadURLProtocol: URLProtocol, @unchecked Sendable {
