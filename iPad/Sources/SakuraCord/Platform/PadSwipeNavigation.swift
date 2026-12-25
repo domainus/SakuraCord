@@ -13,7 +13,8 @@ struct PadSwipeNavigation: UIViewRepresentable {
     let isSidebarOpen: Bool
     let setSidebarOpen: (Bool) -> Void
 
-    static let edgeWidth: CGFloat = 28
+    /// iPadOS keeps about 30 points along a window's edge for resizing it.
+    static let edgeWidth: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 64 : 28
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -50,7 +51,8 @@ struct PadSwipeNavigation: UIViewRepresentable {
         private func action(goingRight: Bool) -> (() -> Void)? {
             let parent = parent, model = parent.model
             if parent.isSidebarOpen {
-                return goingRight ? nil : { parent.setSidebarOpen(false) }
+                // Nothing lies further left; taking the swipe keeps it from opening the row under it.
+                return goingRight ? {} : { parent.setSidebarOpen(false) }
             }
             let presentation = model.workspacePresentation
             if goingRight {
@@ -224,7 +226,7 @@ private struct PadMediaSwipeGesture: UIViewRepresentable {
             guard parent.canBegin() else { return false }
             let velocity = pan.velocity(in: nil)
             isVertical = abs(velocity.y) > abs(velocity.x)
-            if isVertical { return velocity.y > 0 && touchedView?.padScrollsUp != true }
+            if isVertical { return velocity.y > 0 && touchedView?.ak_scrollsUp != true }
             return touchedView?.padKeepsSwipe(goingRight: velocity.x > 0, from: .zero) != true
         }
 
@@ -295,14 +297,6 @@ private extension UIView {
             return goingRight
                 ? scroll.contentOffset.x > 1 - inset.left
                 : scroll.contentOffset.x + scroll.bounds.width < scroll.contentSize.width + inset.right - 1
-        }
-    }
-
-    /// Whether a downward drag here has content to scroll back to.
-    var padScrollsUp: Bool {
-        sequence(first: self, next: \.superview).contains { view in
-            guard let scroll = view as? UIScrollView, scroll.isScrollEnabled else { return view is UISlider }
-            return scroll.contentOffset.y > 1 - scroll.adjustedContentInset.top
         }
     }
 }

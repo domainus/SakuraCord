@@ -204,6 +204,11 @@ public nonisolated final class NSEvent: NSObject {
     /// A finger points at something only while it is down, and a pointer only while it hovers.
     nonisolated(unsafe) static var isTouching = false
     nonisolated(unsafe) static var isHovering = false
+    /// Whether the finger now down, or just lifted, went too far for a tap.
+    public internal(set) nonisolated(unsafe) static var ak_isDrag = false
+    nonisolated(unsafe) static var touchStart: CGPoint = .zero
+    /// Where a pointer rests. A finger rests nowhere, so it leaves nothing highlighted.
+    static var pointerLocation: CGPoint { isHovering ? lastLocation : offScreen }
     /// Where the pointer rests: nowhere once a finger has lifted.
     public class var hoverLocation: CGPoint {
         isTouching || isHovering ? lastLocation : offScreen

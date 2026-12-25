@@ -99,7 +99,7 @@ public extension UIWindow {
     var contentView: UIView? { rootViewController?.view }
     var contentViewController: UIViewController? { rootViewController }
     var currentEvent: NSEvent? { NSEvent.current }
-    var mouseLocationOutsideOfEventStream: CGPoint { NSEvent.hoverLocation }
+    var mouseLocationOutsideOfEventStream: CGPoint { NSEvent.pointerLocation }
     var attachedSheet: UIWindow? { nil }
     var sheets: [UIWindow] { [] }
     var childWindows: [UIWindow]? { [] }

@@ -656,7 +656,13 @@ extension UIWindow {
         if event.type == .touches, !ak_isKeyboard, let touch = event.allTouches?.first {
             let location = touch.location(in: nil)
             NSEvent.lastLocation = location
-            if touch.phase == .began { PointerRouter.shared.didOpenMenu = false }
+            if touch.phase == .began {
+                PointerRouter.shared.didOpenMenu = false
+                NSEvent.touchStart = location
+                NSEvent.ak_isDrag = false
+            } else if touch.type == .direct, hypot(location.x - NSEvent.touchStart.x, location.y - NSEvent.touchStart.y) > 10 {
+                NSEvent.ak_isDrag = true
+            }
             NSEvent.isTouching = touch.phase != .ended && touch.phase != .cancelled
             if touch.type != .indirectPointer { NSEvent.isHovering = false }
             NSEvent.currentModifiers = NSEvent.ModifierFlags(event.modifierFlags)

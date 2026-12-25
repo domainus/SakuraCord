@@ -352,6 +352,65 @@ final class PopoverContainerView: UIView {
     }
 }
 
+public extension UIView {
+    /// Whether a downward drag here has content to scroll back to, or a slider to move.
+    var ak_scrollsUp: Bool {
+        sequence(first: self, next: \.superview).contains { view in
+            guard let scroll = view as? UIScrollView, scroll.isScrollEnabled else { return view is UISlider }
+            return scroll.contentOffset.y > 1 - scroll.adjustedContentInset.top
+        }
+    }
+}
+
+/// Closes a popover that is dragged down. On a phone it can cover nearly everything, which
+/// leaves little outside it to tap. With the keyboard up, that goes first.
+private final class PopoverDismissPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+    /// Returns whether the popover closed.
+    private let dismiss: () -> Bool
+    private weak var touchedView: UIView?
+
+    init(dismiss: @escaping () -> Bool) {
+        self.dismiss = dismiss
+        super.init(target: nil, action: nil)
+        addTarget(self, action: #selector(panned))
+        delegate = self
+        maximumNumberOfTouches = 1
+    }
+
+    func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        touchedView = touch.view
+        return true
+    }
+
+    func gestureRecognizerShouldBegin(_: UIGestureRecognizer) -> Bool {
+        let velocity = velocity(in: nil)
+        return velocity.y > abs(velocity.x) * 1.4 && touchedView?.ak_scrollsUp != true
+    }
+
+    func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        other is UIPanGestureRecognizer && other.view is UIScrollView
+    }
+
+    @objc private func panned() {
+        guard let view else { return }
+        let distance = max(0, translation(in: nil).y)
+        switch state {
+        case .began, .changed:
+            view.transform = CGAffineTransform(translationX: 0, y: distance)
+        case .ended where distance > 90 || (distance > 24 && velocity(in: nil).y > 700):
+            if !dismiss() { settle(view) }
+        case .ended, .cancelled, .failed:
+            settle(view)
+        default:
+            break
+        }
+    }
+
+    private func settle(_ view: UIView) {
+        UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0) { view.transform = .identity }
+    }
+}
+
 /// AppKit popovers are separate non-modal windows: hover cards do not take input,
 /// several can be open, and showing one again only moves it. UIKit's modal popover
 /// presentation allows none of that, so this is an overlay anchored to its view.
@@ -387,6 +446,8 @@ open class NSPopover: NSObject {
 
     private var container: PopoverContainerView?
     private var closingContainer: PopoverContainerView?
+    /// Fading out. Showing it again now would leave an unseen popover that takes the next touch.
+    public var ak_isClosing: Bool { closingContainer != nil }
     private weak var hostController: UIViewController?
     private weak var anchorView: UIView?
     private var edge: NSRectEdge = .maxY
@@ -442,6 +503,17 @@ open class NSPopover: NSObject {
         container.effect.contentView.addSubview(controller.view)
         host.view.addSubview(container)
         controller.didMove(toParent: host)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            container.addGestureRecognizer(PopoverDismissPan { [weak self] in
+                guard let self else { return false }
+                if let window = self.container?.window, self.keyboardFrame.minY < window.bounds.maxY {
+                    window.endEditing(true)
+                } else {
+                    self.performClose(nil)
+                }
+                return !self.isShown
+            })
+        }
         self.container = container
         Self.open.append(self)
         followKeyboard(in: window)
@@ -862,9 +934,12 @@ public struct NSCheckboxToggleStyle: ToggleStyle {
 
 // MARK: AVPlayerView
 
-@objc public protocol AVPlayerViewDelegate: NSObjectProtocol {}
+@objc public protocol AVPlayerViewDelegate: NSObjectProtocol {
+    @objc optional func playerViewWillEnterFullScreen(_ playerView: AVPlayerView)
+    @objc optional func playerViewDidExitFullScreen(_ playerView: AVPlayerView)
+}
 
-open class AVPlayerView: UIView {
+open class AVPlayerView: UIView, AVPlayerViewControllerDelegate {
     public enum ControlsStyle: Sendable { case none, inline, floating, minimal, `default` }
 
     private let controller = AVPlayerViewController()
@@ -883,6 +958,8 @@ open class AVPlayerView: UIView {
     }
 
     public var showsFullScreenToggleButton = false
+    /// iOS takes the views beneath a full-screen video off the window, which doesn't mean the video is done.
+    public private(set) var ak_isFullScreen = false
     public weak var delegate: AVPlayerViewDelegate?
     public var menu: NSMenu?
     public var allowsPictureInPicturePlayback: Bool {
@@ -894,7 +971,41 @@ open class AVPlayerView: UIView {
         super.init(frame: frame)
         controller.view.frame = bounds
         controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        controller.delegate = self
         addSubview(controller.view)
+    }
+
+    /// AVKit needs a parent controller for its controls' layout and for full screen.
+    override open func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard !ak_isFullScreen else { return }
+        let parent = window == nil ? nil : sequence(first: self as UIResponder, next: \.next).lazy.compactMap { $0 as? UIViewController }.first
+        guard controller.parent !== parent else { return }
+        controller.willMove(toParent: nil)
+        controller.removeFromParent()
+        guard let parent else { return }
+        parent.addChild(controller)
+        controller.didMove(toParent: parent)
+    }
+
+    public func playerViewController(
+        _: AVPlayerViewController, willBeginFullScreenPresentationWithAnimationCoordinator _: any UIViewControllerTransitionCoordinator
+    ) {
+        ak_isFullScreen = true
+        delegate?.playerViewWillEnterFullScreen?(self)
+    }
+
+    public func playerViewController(
+        _: AVPlayerViewController, willEndFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator
+    ) {
+        // iOS pauses a video that leaves full screen; one that was playing goes on in its place.
+        let wasPlaying = player?.timeControlStatus != .paused
+        coordinator.animate(alongsideTransition: nil) { [weak self] context in
+            guard let self, !context.isCancelled else { return }
+            ak_isFullScreen = false
+            delegate?.playerViewDidExitFullScreen?(self)
+            if wasPlaying { player?.play() }
+        }
     }
 
     public required init?(coder: NSCoder) { super.init(coder: coder) }

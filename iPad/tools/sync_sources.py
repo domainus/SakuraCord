@@ -133,6 +133,28 @@ PAD_TIMELINE_INSETS = [
 ]
 
 FILE_RULES = {
+    "SettingsPageComponents.swift": [
+        # Pages with a navigation stack of their own would start with a large title.
+        (re.compile(r"([.]navigationTitle\(state[.]catalog[.]page\(page\)[.]title\))"), r"\1.toolbarTitleDisplayMode(.inline)"),
+        # The sheet is plain white, where the form's white cards need its own background to show.
+        (re.compile(r"\n *[.]scrollContentBackground\([.]hidden\)"), ""),
+    ],
+    "NativeTimelineCanvasMediaOverlays.swift": [
+        # The timeline is off the window while a video fills the screen, and must leave it playing.
+        (re.compile(r"(func reconcileInlinePlayers\(\) [{].*?for \(key, player\) in inlinePlayers) [{]", re.S), r"\1 where !player.padIsFullScreen {"),
+        (re.compile(r"for player in inlinePlayers[.]values [{]\n( *player[.]stop\(\)\n)( *)(player[.]removeFromSuperview\(\)\n)( *[}]\n) *inlinePlayers[.]removeAll\(\)\n"),
+         r"for (key, player) in inlinePlayers where !player.padIsFullScreen {\n\1\2\3\2inlinePlayers[key] = nil\n\4"),
+    ],
+    "NativeTimelineInlinePlayer.swift": [
+        (re.compile(r"(    private let playerView = AVPlayerView\(\)\n)"), r"\1    var padIsFullScreen: Bool { playerView.ak_isFullScreen }\n"),
+        # Its row can move while the video fills the screen, which the timeline doesn't follow.
+        (re.compile(r"(func playerViewDidExitFullScreen\([^\n]*\n[^\n]*\n)( *)layoutPlayer\(\)\n"),
+         r"\1\2(superview as? NativeTimelineCanvasView)?.reconcileInlinePlayers()\n\2layoutPlayer()\n"),
+        # A UIView's bounds resize it where an NSView's scale it. The controls here also need less room.
+        (re.compile(r"controlsLayoutSize = CGSize\(width: 360, height: 240\)"), "controlsLayoutSize = CGSize(width: 320, height: 200)"),
+        (re.compile(r"scaler[.]frame = bounds\n( *)scaler[.]bounds[.]size = (CGSize\([^\n]*\))\n"),
+         r"scaler.bounds.size = \2\n\1scaler.center = CGPoint(x: bounds.midX, y: bounds.midY)\n\1scaler.transform = CGAffineTransform(scaleX: scale, y: scale)\n"),
+    ],
     # A phone stacks the two ways to sign in; macOS holds this window to 860 points.
     "DiscordLoginView.swift": [
         # The keyboard would cover the other ways to sign in before they are seen.
@@ -242,6 +264,8 @@ FILE_RULES = {
         (re.compile(r"width: max\(0, contentSize[.]width\)"), "width: max(0, nsContentSize.width)"),
     ],
     "StableAnchoredPopover.swift": [
+        # Layout often settles while a popover fades out, and that must not bring it back.
+        (re.compile(r"(private func refreshPresentation\(\) [{]\n *guard shouldPresent, )popover != nil"), r"\1popover?.ak_isClosing == false"),
         (re.compile(r"    static func constrainedContentSize"), "    @MainActor static func constrainedContentSize"),
         # A phone has too little room beside most buttons. The popover covers its button instead of losing its edges.
         (re.compile(r"(\) -> CGSize [{]\n)(        let available = max\(1, placement[.]availableSpace - sourceClearance\))"),
@@ -258,6 +282,8 @@ FILE_RULES = {
          lambda m: f"{m.group(1)}{m.group(2)}\n{m.group(3)}.fixedSize()\n{m.group(3)}.presentationCompactAdaptation(.popover)\n{m.group(3)}.background {{"),
     ],
     "NativeMemberListCanvasView.swift": [
+        # A finger that lands on a member may be about to scroll, so it counts when it lifts.
+        (re.compile(r"override func mouseDown\(with event: NSEvent\) [{]\n( *guard )"), r"override func mouseUp(with event: NSEvent) {\n\1!NSEvent.ak_isDrag, "),
         (re.compile(r"override func draw\(_ dirtyRect: NSRect\) [{]"), "func drawCanvas(_ dirtyRect: NSRect) {"),
         (re.compile(r"(    override func updateTrackingAreas\(\) [{])"), lambda m: """    private lazy var viewportBacking: NSViewportBackingView = {
         let backing = NSViewportBackingView(frame: .zero)
@@ -652,6 +678,9 @@ FILE_RULES = {
     ],
     # UIView already has `interactions`.
     "ForumBoardPointerInput.swift": [
+        # A finger that crossed a card was swiping, not opening it.
+        (re.compile(r"(guard )(let hit = hit\(at: point\), hit[.]entry[.]item[.]id == pressedID)"), r"\1!NSEvent.ak_isDrag, \2"),
+        (re.compile(r"let isInside = (layoutState)"), r"let isInside = !NSEvent.ak_isDrag && \1"),
         (re.compile(r"\binteractions\b"), "boardInteractions"),
     ],
     "ForumBoardPresentation.swift": [
@@ -806,6 +835,8 @@ FILE_RULES = {
     ],
     # A rail row's drag would otherwise claim every touch that moves, leaving none to scroll.
     "ServerRailDragging.swift": [
+        # These follow the finger that drags a server.
+        (re.compile(r"window[.]mouseLocationOutsideOfEventStream"), "NSEvent.hoverLocation"),
         (re.compile(r"DragGesture\(minimumDistance: 6, coordinateSpace: [.]global\)\s*[.]onChanged [{] drag[.]changed\(id, [$]0\) [}]\s*[.]onEnded [{] drag[.]ended\(id, [$]0\) [}]"),
          "PadRailReorderGesture(changed: { drag.changed(id, $0) }, ended: { drag.ended(id, $0) })"),
         (re.compile(r"[.]simultaneousGesture\(\s*PadRailReorderGesture"), ".gesture(\n                PadRailReorderGesture"),
@@ -974,6 +1005,10 @@ FILE_RULES = {
         (re.compile(r"try device[.]makeDefaultLibrary\(bundle: [.]module\)"), "try device.makeLibrary(source: SakuraMetalSources.welcomePetals, options: nil)"),
     ],
     "SettingsSidebar.swift": [
+        # On a phone this list is a page of its own, on the same white sheet.
+        (re.compile(r"[.]scrollContentBackground\([.]hidden\)"), ".scrollContentBackground(PadLayout.isPhoneSized ? .visible : .hidden)"),
+        # A phone shows the list without the page, so no row is the current one.
+        (re.compile(r"isSelected [?] Color[.]primary : SakuraCordAccentColor"), "isSelected && !PadLayout.isPhoneSized ? Color.primary : SakuraCordAccentColor"),
         (re.compile(r"List\(selection: [$]selection\) [{]"), "List(selection: Binding<SettingsPageID?>(get: { PadLayout.isPhoneSized ? nil : selection }, set: { if let value = $0 { selection = value; padPageChosen() } })) {"),
         (re.compile(r"(    let onSearchResultActivated: \(\) -> Void\n)(    @State private var selection)"),
          lambda m: m.group(1) + "    let padPageChosen: () -> Void\n" + m.group(2)),
@@ -1096,6 +1131,12 @@ FILE_RULES = {
     ],
     # Choosing a row leaves a sidebar that fills the window, also when the row is already selected.
     "ChannelSidebarView.swift": [
+        # Colours resolved for the unread dots don't follow the device into dark mode,
+        # and glass dims .primary, so the dots take the system's own label colour.
+        (re.compile(r"    // Resolve in the row[^\n]*\n    let color: Color[.]Resolved"), "    let color: Color"),
+        (re.compile(r"channelForegroundStyle[.]resolve\(in: environment\)"), "Color(uiColor: .label).opacity(isMuted && !isSelected ? 0.32 : 1)"),
+        (re.compile(r"nameForegroundStyle[.]resolve\(in: environment\)"), "Color(uiColor: .label).opacity(row.isMuted && !isSelected ? 0.35 : 1)"),
+        (re.compile(r"[.]fill\(Color\(row[.]color\)\)"), ".fill(row.color)"),
         # The list runs beneath the home indicator; the account control stays above it.
         (re.compile(r"(@State private var accountControlHeight: CGFloat = 0\n)"), lambda m: m.group(1) + "    @State private var bottomSafeArea: CGFloat = 0\n"),
         (re.compile(r"[.]frame\(maxWidth: [.]infinity\)(\n *)([.]onGeometryChange\(for: CGFloat[.]self\))"),
