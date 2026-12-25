@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 version="${1:-}" notes="${2:-}" tag="ios-v${1:-}"
 # Named outright: in a fork, gh can default to the upstream repository.
-repo="${GITHUB_REPOSITORY:-domainus/SakuraCord}"
+repo="${GITHUB_REPOSITORY:-domainus/sakuracord-ios}"
 fail() { echo "$1" >&2; exit 1; }
 
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "usage: $0 VERSION [NOTES], with a version such as 0.2.0"

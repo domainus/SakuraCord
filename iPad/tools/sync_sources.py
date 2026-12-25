@@ -975,7 +975,7 @@ FILE_RULES = {
         (re.compile(r"        issueReports[.]present\(kind\)\n"), "        PadLinks.openNewIssue()\n"),
     ],
     "AboutSettingsServices.swift": [
-        (re.compile(r'"https://github[.]com/SakuraCordApp/SakuraCord"'), '"https://github.com/domainus/SakuraCord"'),
+        (re.compile(r'"https://github[.]com/SakuraCordApp/SakuraCord"'), '"https://github.com/domainus/sakuracord-ios"'),
     ],
     # A UIControl keeps its touches, so the press arrives as a control event, and the
     # point below the button is a positive y in UIKit's top-left coordinates.
@@ -1002,7 +1002,7 @@ FILE_RULES = {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.yellow)
                     }
-                    Link(destination: URL(string: "https://domainus.github.io/SakuraCord/")!) {
+                    Link(destination: URL(string: "https://domainus.github.io/sakuracord-ios/")!) {
                         Text(verbatim: "Open Install Page")
                     }
                 }

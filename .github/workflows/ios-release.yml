@@ -99,7 +99,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" > "$RUNNER_TEMP/releases.json"
-          python3 iPad/tools/make_source.py https://domainus.github.io/SakuraCord iPad/site/apps.json < "$RUNNER_TEMP/releases.json"
+          python3 iPad/tools/make_source.py https://domainus.github.io/sakuracord-ios iPad/site/apps.json < "$RUNNER_TEMP/releases.json"
       - id: site
         uses: actions/upload-pages-artifact@v5
         with:

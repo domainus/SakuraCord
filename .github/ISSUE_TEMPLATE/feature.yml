@@ -7,7 +7,7 @@ body:
   - type: markdown
     attributes:
       value: |-
-        Thanks for the idea! This is for SakuraCord on iPhone and iPad. Please [search existing issues](https://github.com/domainus/SakuraCord/issues) first — a 👍 on an existing issue helps more than a duplicate.
+        Thanks for the idea! This is for SakuraCord on iPhone and iPad. Please [search existing issues](https://github.com/domainus/sakuracord-ios/issues) first — a 👍 on an existing issue helps more than a duplicate.
   - type: textarea
     id: request
     attributes:

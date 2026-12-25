@@ -1,209 +1,198 @@
 <div align="center">
-  <img src="Brand/Banners/SakuraCord-README-Header.svg" width="1200" alt="SakuraCord">
+  <img src="docs/media/header.svg" width="1200" alt="SakuraCord iOS">
 
-  <p>A fast, native Discord client shaped around SwiftUI, macOS, and the way desktop chat should feel.</p>
+  <h1>SakuraCord for iPhone and iPad</h1>
+
+  <p>A fast, native Discord client. No web view, and made for touch.</p>
 
   <p>
-    <a href="https://github.com/SakuraCordApp/SakuraCord/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/release/SakuraCordApp/SakuraCord.svg?label=Release&amp;mode=dark&amp;size=sm"><img alt="Latest release" src="https://shieldcn.dev/github/release/SakuraCordApp/SakuraCord.svg?label=Release&amp;mode=light&amp;size=sm"></picture></a>
-    <a href="https://discord.gg/hWNwFXkUTP"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/discord/online-members/hWNwFXkUTP.svg?variant=branded&amp;mode=dark&amp;size=sm"><img alt="Discord online members" src="https://shieldcn.dev/discord/online-members/hWNwFXkUTP.svg?variant=branded&amp;mode=light&amp;size=sm"></picture></a>
-    <a href="https://roadmap.sakuracord.app"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/Roadmap-D9578B.svg?logo=ri%3AFaMap&amp;logoColor=white&amp;mode=dark&amp;size=sm"><img alt="Roadmap" src="https://shieldcn.dev/badge/Roadmap-D9578B.svg?logo=ri%3AFaMap&amp;logoColor=white&amp;mode=light&amp;size=sm"></picture></a>
+    <a href="https://github.com/domainus/sakuracord-ios/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/release/domainus/sakuracord-ios.svg?label=Release&amp;mode=dark&amp;size=sm"><img alt="Latest release" src="https://shieldcn.dev/github/release/domainus/sakuracord-ios.svg?label=Release&amp;mode=light&amp;size=sm"></picture></a>
+    <a href="#install"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/iOS_%26_iPadOS-27-D9578B.svg?logo=apple&amp;logoColor=white&amp;mode=dark&amp;size=sm"><img alt="Needs iOS or iPadOS 27" src="https://shieldcn.dev/badge/iOS_%26_iPadOS-27-D9578B.svg?logo=apple&amp;logoColor=white&amp;mode=light&amp;size=sm"></picture></a>
+    <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/License-GPL--3.0-18181B.svg?mode=dark&amp;size=sm"><img alt="GPL-3.0 license" src="https://shieldcn.dev/badge/License-GPL--3.0-18181B.svg?mode=light&amp;size=sm"></picture></a>
   </p>
 
   <p>
-    <a href="https://github.com/SakuraCordApp/SakuraCord/actions/workflows/ci.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/SakuraCordApp/SakuraCord.svg?workflow=ci.yml&amp;branch=main&amp;label=Build&amp;variant=secondary&amp;mode=dark&amp;size=xs"><img alt="Build status" src="https://shieldcn.dev/github/ci/SakuraCordApp/SakuraCord.svg?workflow=ci.yml&amp;branch=main&amp;label=Build&amp;variant=secondary&amp;mode=light&amp;size=xs"></picture></a>
-    <a href="#build-from-source"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/macOS-27-18181B.svg?logo=apple&amp;mode=dark&amp;size=xs"><img alt="Requires macOS 27" src="https://shieldcn.dev/badge/macOS-27-18181B.svg?logo=apple&amp;mode=light&amp;size=xs"></picture></a>
-    <a href="https://www.swift.org"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/Swift-6.4-F05138.svg?logo=swift&amp;mode=dark&amp;size=xs"><img alt="Built with Swift 6.4" src="https://shieldcn.dev/badge/Swift-6.4-F05138.svg?logo=swift&amp;mode=light&amp;size=xs"></picture></a>
-  </p>
-
-  <p>
-    <a href="https://github.com/SakuraCordApp/SakuraCord/releases/latest">Download DMG</a>
+    <a href="https://domainus.github.io/sakuracord-ios/"><strong>Install</strong></a>
     ·
-    <a href="#build-from-source">Build from source</a>
+    <a href="#whats-new">What’s new</a>
     ·
-    <a href="docs/README.md">Documentation</a>
+    <a href="#build-it-yourself">Build it yourself</a>
+    ·
+    <a href="https://github.com/domainus/sakuracord-ios/issues">Report a problem</a>
   </p>
+
+  <br>
+
+  <img src="docs/media/iphone-conversation.webp" width="30%" alt="A channel on iPhone">
+  &nbsp;
+  <img src="docs/media/iphone-channels.webp" width="30%" alt="Servers and channels on iPhone">
+  &nbsp;
+  <img src="docs/media/iphone-widget.webp" width="30%" alt="The Mentions widget on the Home Screen">
 </div>
 
----
+<br>
 
 > [!NOTE]
-> **This is an unofficial fork that runs SakuraCord on iPhone and iPad.** It isn't
-> made or supported by the SakuraCord team; report problems with it here, not upstream.
-> The rest of this page describes the macOS app.
+> **This is an unofficial port of [SakuraCord](https://github.com/SakuraCordApp/SakuraCord), the native Mac client.**
+> The SakuraCord team and Discord don't make or support it. Please report problems
+> [here](https://github.com/domainus/sakuracord-ios/issues), not to them. Discord doesn't
+> support third-party clients, so use it at your own risk.
 
-## iPhone and iPad
+## Install
 
-The app in [`iPad/`](iPad) compiles the macOS app's own sources for iOS and
-iPadOS 27, on a UIKit implementation of the AppKit API they use.
-
-**[Install it](https://domainus.github.io/SakuraCord/)** with AltStore, SideStore,
-Feather or FlareStore. The page adds the source for you; to add it by hand, use:
+**[Open the install page](https://domainus.github.io/sakuracord-ios/)** on your iPhone or
+iPad and tap AltStore, SideStore, Feather or FlareStore. To add the source by hand, use:
 
 ```
-https://domainus.github.io/SakuraCord/apps.json
+https://domainus.github.io/sakuracord-ios/apps.json
 ```
 
-New releases appear in the source by themselves. The IPA is unsigned, so the app you
-install with signs it. Keep its app extension, which screen sharing needs.
+- New versions then show up in your store by themselves.
+- Keep the app extensions when asked. They add screen sharing, the widget and sharing from other apps.
+- The app uses four App IDs. Free Apple accounts have a limit on these.
 
-To build it yourself you need Xcode 27 and
-[XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`):
+> [!IMPORTANT]
+> This repository was called `SakuraCord` before. If you added the source at its old
+> address, add the new one above, because the old one no longer updates.
 
-```sh
-iPad/build-xcode.sh simulator
-# With your own signing team and an app identifier it can register:
-iPad/build-xcode.sh device DEVELOPMENT_TEAM=ABCDE12345 SAKURACORD_BUNDLE_ID=com.example.sakuracord
-```
+## What’s new
 
-Updates and plugins are macOS-only. See
-[iPhone and iPad app](docs/DEVELOPMENT.md#iphone-and-ipad-app) for how it fits together.
+### Share from any app
 
-It builds on [woofbrush/SakuraCord-iPad](https://github.com/woofbrush/SakuraCord-iPad),
-the iPad port that wrote the UIKit layer, and on
-[SakuraCord](https://github.com/SakuraCordApp/SakuraCord) itself. Like both, it is
-licensed under the [GPL-3.0](LICENSE).
+<img align="right" src="docs/media/share.webp" width="250" alt="Clip: a shared photo is sent to a channel">
 
-## A Discord client that belongs on macOS
+Send a photo, link or file from another app to a channel or direct message. It lands in
+the message box first, so you can still add to it.
 
-SakuraCord preserves the visual language and familiar rhythm of Discord, then
-reimagines the experience through Liquid Glass and native macOS design instead
-of wrapping the web app in an Electron runtime.
+**Also new in 0.2.0**
 
-The result keeps Discord's familiarity while looking and behaving like a native
-Mac app.
+- **Notifications while the app is closed.** iOS decides when the app may check, so they can arrive late.
+- **A Mentions widget** for the Home Screen and Lock Screen.
+- **Siri and Shortcuts** open a conversation or your Inbox.
+- **Private notifications** only say that a message arrived.
+
+[Watch as a video](docs/media/share.mp4) · [All releases](https://github.com/domainus/sakuracord-ios/releases)
+
+<br clear="right">
+
+### Gestures that feel right
+
+<img align="left" src="docs/media/gestures.webp" width="250" alt="Clip: swiping between the sidebar, a conversation and the member list, then replying">
+
+| Swipe | On iPhone |
+| --- | --- |
+| Right | Go back, or open the sidebar |
+| Left from the right edge | Show the member list |
+| Left on a message | Reply |
+| Down on the conversation | Put the keyboard away |
+| Sideways on a photo | Next photo |
+| Down on a photo | Close it |
+
+On iPad, swipe left on a message to reply, and right on your own message to edit it.
+
+[Watch as a video](docs/media/gestures.mp4)
+
+<br clear="left">
+
+### Room to spread out on iPad
+
+<img src="docs/media/ipad-tour.webp" alt="Clip: switching channels, then opening members and the Inbox on iPad">
+
+Servers, channels, the conversation and its members sit side by side. In a narrow window
+they become one column at a time, as on iPhone. [Watch as a video](docs/media/ipad-tour.mp4)
+
+### Your account, your privacy
+
+<div align="center">
+  <img src="docs/media/iphone-profile.webp" width="30%" alt="Profile card with Scan QR Code">
+  &nbsp;
+  <img src="docs/media/iphone-privacy.webp" width="30%" alt="Privacy settings with App Lock">
+  &nbsp;
+  <img src="docs/media/iphone-settings.webp" width="30%" alt="Settings, with Scan QR Code">
+</div>
+
+<br>
+
+- **Scan QR Code** logs you in on a computer from Discord's login page.
+- **App Lock** needs Face ID, Touch ID or your passcode. It also hides names in the widget and in Shortcuts.
+- **Passkeys** work for signing in, if Discord's own app is on the same device.
+- **Clean links** lose their tracking before you send them.
+
+## Made for iPhone and iPad
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>🌸 Native by design</h3>
-      SwiftUI surfaces, real macOS windows, menus, shortcuts, settings, and
-      Liquid Glass presentation.
+      <h3>📱 Fits your hand</h3>
+      An iPhone header with your unread count, and sheets and settings that fit in portrait.
     </td>
     <td width="50%" valign="top">
-      <h3>⚡ Responsive conversations</h3>
-      Native timeline rendering, bounded media work, and shared caches keep
-      conversations responsive.
+      <h3>⚡ Quick to return</h3>
+      Reconnects as soon as you come back or the network changes. Scrolls at up to 120 Hz.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>🎙️ Voice and video</h3>
-      Native device controls, guild voice, direct-message calls, Opus audio,
-      H.264 video, voice-server migration, and DAVE support.
+      Server voice, direct calls, video and screen sharing.
     </td>
     <td width="50%" valign="top">
-      <h3>✨ Rich Discord content</h3>
-      Embeds, Components V2, modals, stickers, GIFs, uploads, custom emoji,
-      slash commands, and media previews where Discord capability gates allow.
+      <h3>✨ Catch Me Up</h3>
+      A summary of what you missed, made on your device. Needs Apple Intelligence.
     </td>
   </tr>
-</table>
-
-## Download
-
-Download the [latest SakuraCord DMG](https://github.com/SakuraCordApp/SakuraCord/releases/latest)
-for macOS 27 or newer, open it, and move SakuraCord into Applications.
-
-On Apple Silicon, install with [Homebrew](https://brew.sh):
-
-```sh
-brew install --cask SakuraCordApp/tap/sakuracord
-```
-
-Run `brew update` followed by `brew upgrade --cask sakuracord` to update.
-
-Current releases are ad-hoc signed rather than notarized, so macOS may require
-approval from **System Settings → Privacy & Security** on first launch.
-
-SakuraCord is an independent project and is not affiliated with Discord.
-Discord does not provide a supported third-party platform for normal-account
-clients, so compatibility can change as Discord evolves.
-
-## Build from source
-
-Building SakuraCord requires macOS 27, Xcode 27 with Swift 6.4 and its Metal
-Toolchain, and Git. Install the shader compiler if needed with
-`xcodebuild -downloadComponent MetalToolchain`.
-
-```sh
-git clone https://github.com/SakuraCordApp/SakuraCord.git
-cd SakuraCord
-./script/install_git_hooks.sh
-git config --local --get core.hooksPath
-./script/setup_local_signing_identity.sh
-./script/build_and_run.sh --simulator
-```
-
-The hooks command must print `.githooks`. `--simulator` signs in to a local
-Discord simulator with fictional servers and never contacts Discord, the safest
-way to explore the app from source. Developers can find authenticated launch
-modes, simulator scenarios, benchmarks, validation commands, and local
-credential guidance in the [development guide](docs/DEVELOPMENT.md).
-
-## Contributing and support
-
-Start with the [contributing guide](CONTRIBUTING.md) for setup, change guidelines,
-verification, and pull requests. The [documentation task index](docs/README.md)
-points to the owner and detailed guidance for each area.
-
-For a bug report, include reproduction steps, expected and actual behaviour, and
-the app version/release track. The [support recipe](docs/DEVELOPMENT.md#report-a-problem)
-explains how to collect a support summary and sanitized diagnostics. Use the
-[issue tracker](https://github.com/SakuraCordApp/SakuraCord/issues) or the
-[Discord community](https://discord.gg/hWNwFXkUTP).
-
-## Repository guide
-
-| Path | Purpose |
-| --- | --- |
-| `App/` | Native macOS application and plugin-host targets |
-| `Packages/` | Models, Discord protocol, persistence, message rendering, media, and plugin contracts |
-| `Brand/` | Logos, banners, and brand metadata |
-| `Config/` | Application entitlements |
-| `docs/` | Canonical architecture, protocol, testing, development, and release guides |
-| `script/` | Build, test, quality, packaging, and release entry points |
-
-SwiftPM manifests are the build source of truth;
-`SakuraCord.xcworkspace` is a convenience entry point. Start with the
-[documentation index](docs/README.md), then use the
-[architecture guide](docs/ARCHITECTURE.md) or
-[protocol baseline](docs/PROTOCOL_BASELINE.md) for deeper work.
-
-## Sponsors
-
-Thank you to the sponsors supporting SakuraCord's development.
-
-<p align="center">
-  <a href="https://github.com/charlie-hotel">
-    <img src="Brand/Sponsors/charlie-hotel.svg" width="80" height="80" alt="charlie-hotel's avatar"><br>
-    <strong>charlie-hotel</strong>
-  </a>
-</p>
-
-## Follow along
-
-<table>
   <tr>
-    <td align="center" width="33%">
-      <h3>Discord</h3>
-      Talk with the community, share feedback, and follow day-to-day project
-      conversation.<br><br>
-      <a href="https://discord.gg/hWNwFXkUTP"><strong>Join the server →</strong></a>
+    <td width="50%" valign="top">
+      <h3>🖼️ Photos and files</h3>
+      Save to Photos or Files, and watch videos full screen.
     </td>
-    <td align="center" width="33%">
-      <h3>Roadmap</h3>
-      Browse planned work, active development, completed features, and community
-      requests.<br><br>
-      <a href="https://roadmap.sakuracord.app"><strong>Explore the roadmap →</strong></a>
-    </td>
-    <td align="center" width="33%">
-      <h3>Releases</h3>
-      Read release notes and download the newest packaged build for macOS.<br><br>
-      <a href="https://github.com/SakuraCordApp/SakuraCord/releases/latest"><strong>Get the latest build →</strong></a>
+    <td width="50%" valign="top">
+      <h3>💬 All of Discord's content</h3>
+      Threads, forums, embeds, stickers, GIFs, custom emoji and slash commands.
     </td>
   </tr>
 </table>
+
+App updates come from your store. Plugins only work in the Mac app.
+
+## Build it yourself
+
+You need Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+(`brew install xcodegen`):
+
+```sh
+git clone https://github.com/domainus/sakuracord-ios.git
+cd sakuracord-ios
+iPad/build-xcode.sh simulator
+
+# With your own signing team and an app identifier it can register:
+iPad/build-xcode.sh device DEVELOPMENT_TEAM=ABCDE12345 SAKURACORD_BUNDLE_ID=com.example.sakuracord
+```
+
+The app compiles the Mac app's own sources, on a UIKit version of the AppKit parts they use.
+See [iPhone and iPad app](docs/DEVELOPMENT.md#iphone-and-ipad-app) for how it fits together.
+
+| Path | What it holds |
+| --- | --- |
+| [`iPad/`](iPad) | The iPhone and iPad app, its extensions, the install page and release tools |
+| [`App/`](App) | The Mac app's sources, which the port compiles |
+| [`Packages/`](Packages) | Discord protocol, storage, message rendering and media |
+| [`docs/`](docs/README.md) | Development, architecture and testing guides |
+
+## Looking for the Mac app?
+
+Get it from [SakuraCordApp/SakuraCord](https://github.com/SakuraCordApp/SakuraCord), where it
+is made. If you like this port, please support that project too.
+
+## Credits
+
+- [SakuraCord](https://github.com/SakuraCordApp/SakuraCord), the app itself.
+- [woofbrush/SakuraCord-iPad](https://github.com/woofbrush/SakuraCord-iPad), the iPad port that wrote the UIKit layer.
+
+Like both, this port is licensed under the [GPL-3.0](LICENSE). The people and messages in
+the pictures are made up.
 
 <div align="center">
-  <sub>Made for macOS with Swift, SwiftUI, and a little sakura pink.</sub>
+  <br>
+  <sub>Made with Swift, SwiftUI, and a little sakura pink.</sub>
 </div>

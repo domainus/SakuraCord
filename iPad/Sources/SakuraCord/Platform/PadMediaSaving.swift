@@ -4,7 +4,7 @@ import Photos
 
 /// This build's own project page. Its bugs are not the macOS project's to triage.
 nonisolated enum PadLinks {
-    static let project = "https://github.com/domainus/SakuraCord"
+    static let project = "https://github.com/domainus/sakuracord-ios"
 
     @MainActor static func openProject() { NSWorkspace.shared.open(URL(string: project)!) }
     @MainActor static func openNewIssue() { NSWorkspace.shared.open(URL(string: project + "/issues/new/choose")!) }
