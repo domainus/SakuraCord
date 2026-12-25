@@ -52,6 +52,11 @@ final class PadLayout {
     static var homeIndicatorHeight: CGFloat { NSApplication.shared.keyWindow?.safeAreaInsets.bottom ?? 0 }
     static var windowTopInset: CGFloat { NSApplication.shared.keyWindow?.safeAreaInsets.top ?? 0 }
 
+    /// A window where the sidebar and the conversation take turns.
+    static func windowIsNarrow(_ width: CGFloat) -> Bool {
+        width < ChatChromeMetrics.serverRailWidth + InterfaceScale.metric(590)
+    }
+
     /// A workspace with too little room for the member list beside its conversation.
     static func isNarrow(_ width: CGFloat) -> Bool {
         width < ChatChromeMetrics.memberListWidth + InterfaceScale.metric(360)

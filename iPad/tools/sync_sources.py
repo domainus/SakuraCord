@@ -135,6 +135,16 @@ PAD_TIMELINE_INSETS = [
 FILE_RULES = {
     # A phone stacks the two ways to sign in; macOS holds this window to 860 points.
     "DiscordLoginView.swift": [
+        # The keyboard would cover the other ways to sign in before they are seen.
+        (re.compile(r"focusedField = [.]identifier\n"), "focusedField = PadLayout.isPhoneSized ? nil : .identifier\n"),
+        (re.compile(r"focusedField = identifier[.]isEmpty [?] [.]identifier : [.]password\n"),
+         "focusedField = PadLayout.isPhoneSized ? nil : identifier.isEmpty ? .identifier : .password\n"),
+        # The device showing the code can't scan it, so a phone offers its Discord app first.
+        (re.compile(r"( *)(DiscordQRCodeView\(url: url\)\n)"), r"\1if PadLayout.isPhoneSized { PadDiscordAppSignIn(url: url) }\n\1\2"),
+        (re.compile(r'( *)detail\("Open Discord on your phone and scan this code[.]"\)\n'),
+         r'\1detail(PadLayout.isPhoneSized ? "Or scan this code with Discord on another device." : "Open Discord on your phone and scan this code.")\n\1if !PadLayout.isPhoneSized { PadDiscordAppSignIn(url: url) }\n'),
+        (re.compile(r"( *)(await remoteAuthManager[.]disconnect\(\)\n *)(await finishConnection\(credential\)\n)"),
+         r"\1\2\3\1PadSignInBackgroundTime.shared.end()\n"),
         (re.compile(r"[.]textContentType\([.]username\)"), ".textContentType(.username)\n                    .keyboardType(.emailAddress)"),
         (re.compile(r"[.]frame\(minWidth: InterfaceScale[.]metric\(860\), minHeight: InterfaceScale[.]metric\(600\)\)"), ".frame(maxWidth: .infinity, maxHeight: .infinity)"),
         (re.compile(r"HStack\(alignment: [.]center, spacing: InterfaceScale[.]metric\(32\)\) [{]"),
@@ -373,7 +383,7 @@ FILE_RULES = {
         (re.compile(r"[.]interfaceScaleRoot\(\)(\n( *)[.]onGeometryChange\(for: CGFloat[.]self\) [{] proxy in\n *proxy[.]frame\(in: [.]global\)[.]minX)"),
          lambda m: ".interfaceScaleRoot()\n" + m.group(2) + ".frame(width: padWindowIsNarrow && columnVisibility != .detailOnly ? padWindowWidth : nil, alignment: .leading)\n" + m.group(2) + ".frame(maxWidth: .infinity, alignment: .leading)\n" + m.group(2) + ".onGeometryChange(for: CGFloat.self) { $0.size.width } action: { PadLayout.forModel(model).detailWidthChanged($0, model: model) }" + m.group(1)),
         (re.compile(r"[.]environment\(\\[.]composerDropInteraction, composerDropInteraction\)"),
-         lambda m: ".modifier(PadConversationFollower(model: model, opened: padCollapseSidebar))\n        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { padWindowWidthChanged($0) }\n        // The toolbar slides with the sidebar without laying out, so its field is measured again after.\n        .onChange(of: columnVisibility) { NotificationCenter.default.post(name: UIWindow.ak_safeAreaDidChange, object: nil) }\n        " + m.group(0)),
+         lambda m: ".modifier(PadConversationFollower(model: model, opened: padCollapseSidebar))\n        .background {\n            PadSwipeNavigation(\n                model: model, isEnabled: padWindowIsNarrow, isSidebarOpen: padSidebarCoversConversation,\n                setSidebarOpen: { padSetSidebarOpen($0) }\n            ).frame(width: 0, height: 0)\n        }\n        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { padWindowWidthChanged($0) }\n        // The toolbar slides with the sidebar without laying out, so its field is measured again after.\n        .onChange(of: columnVisibility) { NotificationCenter.default.post(name: UIWindow.ak_safeAreaDidChange, object: nil) }\n        " + m.group(0)),
         (re.compile(r"\s*[.]frame\(\s*minWidth: InterfaceScale[.]windowLength\(860, axis: [.]horizontal\),\s*minHeight: InterfaceScale[.]windowLength\(600, axis: [.]vertical\)\s*\)"), ""),
         (re.compile(r"(                MemberInspectorToolbarButton\(model: model\)\n            [}]\n)(        [}]\n        [.]titlebarButtons\(\))"),
          lambda m: m.group(1) + "            ConversationOverflowToolbarMenu(\n                model: model,\n                pinsChannelID: pinsChannelID,\n                offersThreads: offersThreads,\n                presentsPanels: presentsPanels,\n                gathersEverything: true,\n                privateChannel: selectedPrivateChannel\n            )\n" + m.group(2)),
@@ -395,8 +405,12 @@ FILE_RULES = {
         (re.compile(r"(    @ViewBuilder private var workspace: some View [{])"),
          lambda m: """    private func padCollapseSidebar() {
         guard padWindowIsNarrow, columnVisibility != .detailOnly else { return }
+        padSetSidebarOpen(false)
+    }
+
+    private func padSetSidebarOpen(_ isOpen: Bool) {
         withAnimation(model.animates(.sidebar) ? .spring(ChatChromeMetrics.sidebarSpring) : nil) {
-            columnVisibility = .detailOnly
+            columnVisibility = isOpen ? .all : .detailOnly
         }
     }
 
@@ -411,7 +425,7 @@ FILE_RULES = {
     }
 
     private static func padIsNarrow(_ width: CGFloat) -> Bool {
-        width < ChatChromeMetrics.serverRailWidth + InterfaceScale.metric(590)
+        PadLayout.windowIsNarrow(width)
     }
 
     private var padSidebarCoversConversation: Bool { padWindowIsNarrow && columnVisibility != .detailOnly }
@@ -422,9 +436,7 @@ FILE_RULES = {
     private var padSidebarToggle: some View {
         Button {
             if padWindowIsNarrow { NSApp.keyWindow?.endEditing(true) }
-            withAnimation(model.animates(.sidebar) ? .spring(ChatChromeMetrics.sidebarSpring) : nil) {
-                columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
-            }
+            padSetSidebarOpen(columnVisibility == .detailOnly)
         } label: {
             Label("Toggle Sidebar", systemImage: "sidebar.leading")
         }
@@ -483,6 +495,8 @@ FILE_RULES = {
     ],
     # A UIScrollView is its own clip view, and vertical-only content has no sideways drift to pin.
     "NativeMessageTimelineView.swift": [
+        # Dragging down into the keyboard takes it along, as in Messages.
+        (re.compile(r"( *)(scrollView[.]contentView[.]postsBoundsChangedNotifications = true\n)"), r"\1scrollView.keyboardDismissMode = .interactive\n\1\2"),
         # Turning a phone rewraps rows ahead of an update that changes neither the rows nor
         # the inset, so whether the reader was at the end is what was last reported.
         (re.compile(r"let wasNearBottom = scrollState\(\)[.]isNearBottom\n"),
@@ -518,6 +532,8 @@ FILE_RULES = {
         (re.compile(r"saveToDefaultFolder: [{] save\(item, to: [.]defaultFolder\) [}]"), lambda m: m.group(0) + ",\n            saveToPhotos: item.isPhotoOrVideo ? { save(item, to: .photos) } : nil"),
         # The status bar lies over the window here, and there are no window buttons to clear.
         (re.compile(r"MediaViewerTopChromeMetrics[.](outerPadding|mediaTopInset)"), r"MediaViewerTopChromeMetrics.\1 + PadLayout.windowTopInset"),
+        (re.compile(r"(( *)[.]modifier\(\n *MediaViewerStagePresentationEffect\(.*?\n\2\)\n)", re.S),
+         lambda m: m.group(1) + m.group(2) + ".modifier(PadMediaSwipe(\n" + m.group(2) + "    interaction: interaction, isImage: item.isImage, move: move, finishDismissal: finishPinchDismissal\n" + m.group(2) + "))\n"),
         (re.compile(r"horizontalInset: 66"), "horizontalInset: PadLayout.isPhoneSized ? 8 : 66"),
         (re.compile(r"[.]padding\([.]leading, InterfaceScale[.]metric\(72\)\)"), ".padding(.leading, InterfaceScale.metric(16))"),
         (re.compile(r"[.]onExitCommand\(perform: close\)"), lambda m: ".modifier(PadMediaArrowKeys(move: move))\n        " + m.group(0)),
@@ -577,13 +593,20 @@ FILE_RULES = {
     ],
     "NativeTimelineCanvasPointerInput.swift": [
         (re.compile(r"NSEvent[.]mouseLocation"), "NSEvent.hoverLocation"),
+        # A finger that lands on a reaction may be about to scroll, so it counts when it lifts.
+        (re.compile(r"self[.]activateReactionPointerHit\(hit\)\n *return nil\n"), "self.padPressedReaction = hit.target\n            return event\n"),
+        (re.compile(r"(matching: [.]leftMouseDown\n *\) [{] \[weak self\] event in\n)"), r"\1            self?.padPressedReaction = nil\n"),
+        (re.compile(r"(override func mouseDown\(.*?window[?][.]makeFirstResponder\(self\)\n)", re.S),
+         lambda m: m.group(1) + "        if padPressedReaction != nil {\n            pointer.textSelectionGesture = nil\n            setTextSelection(nil)\n            return\n        }\n"),
+        (re.compile(r"(    override func mouseUp\(with event: NSEvent\) [{]\n)"),
+         lambda m: m.group(1) + "        // A scroll or a swipe took the touch over after it had selected a letter or two.\n        if event.locationInWindow == NSEvent.offScreen, pointer.didDragTextSelection { setTextSelection(nil) }\n        if let pressed = padPressedReaction {\n            padPressedReaction = nil\n            if let hit = reactionPointerHit(at: convert(event.locationInWindow, from: nil)), hit.target == pressed {\n                activateReactionPointerHit(hit)\n            }\n            return\n        }\n"),
         (re.compile(r"(    override func mouseMoved\(with event: NSEvent\) [{]\n)"),
          lambda m: m.group(1) + "        padGIFStar.pointerMoved(to: convert(event.locationInWindow, from: nil))\n"),
         (re.compile(r"(    override func mouseExited\(with event: NSEvent\) [{]\n)"),
          lambda m: m.group(1) + "        padGIFStar.hide()\n"),
     ],
     "NativeTimelineCanvasView.swift": [
-        (re.compile(r"(    var actions: NativeTimelineRowActions[?]\n)"), lambda m: m.group(1) + "    let padSwipe = PadTimelineSwipe()\n    let padGIFStar = PadGIFFavoriteStar()\n"),
+        (re.compile(r"(    var actions: NativeTimelineRowActions[?]\n)"), lambda m: m.group(1) + "    let padSwipe = PadTimelineSwipe()\n    var padPressedReaction: NativeTimelineReactionPointerTarget?\n    let padGIFStar = PadGIFFavoriteStar()\n"),
         (re.compile(r"(( *)super[.]init\(frame: frameRect\)\n)"), lambda m: m.group(1) + m.group(2) + "padSwipe.attach(to: self)\n" + m.group(2) + "padGIFStar.attach(to: self)\n"),
         (re.compile(r"mediaViewerHost[.]translatesAutoresizingMaskIntoConstraints = false"), "mediaViewerHost.translatesAutoresizingMaskIntoConstraints = true"),
         (re.compile(r"\n *pressureConfiguration = NSPressureConfiguration\([^\n]*"), ""),
@@ -1183,6 +1206,8 @@ FILE_RULES = {
 
 # What a Mac calls something, and what it is here.
 WORDING = [
+    ("This account requires an MFA method SakuraCord cannot complete natively. Use the official Discord client.",
+     "This account needs a passkey or security key, which iOS keeps for the Discord app. Choose Continue in Discord App."),
     ("on this Mac", "on this device"),
     ("in Finder", "in Files"),
     ("No folder selected", "In the Files app, under SakuraCord"),

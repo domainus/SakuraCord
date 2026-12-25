@@ -2,7 +2,8 @@ import AppKitShim
 import SakuraCordModels
 import UIKit
 
-/// Discord's message swipes: left replies, right edits your own message. A finger, a
+/// Discord's message swipes: left replies, right edits your own message, unless the
+/// window is narrow, where right goes back instead. A finger, a
 /// trackpad's two-finger slide, or a click and drag that doesn't start on text.
 /// The canvas draws its rows itself, so a badge follows the swipe rather than the row.
 @MainActor
@@ -44,7 +45,11 @@ final class PadTimelineSwipe: NSObject, UIGestureRecognizerDelegate {
         let velocity = gesture.velocity(in: canvas)
         guard abs(velocity.x) > abs(velocity.y) * 1.4 else { return nil }
         let point = gesture.location(in: canvas)
-        guard let index = canvas.rowIndex(at: point.y),
+        // In a narrow window these swipes go to the sidebar and the member list (PadSwipeNavigation).
+        if !isPointerDrag, let window = canvas.window, PadLayout.windowIsNarrow(window.bounds.width),
+           velocity.x > 0 || point.x - gesture.translation(in: canvas).x > canvas.bounds.width - PadSwipeNavigation.edgeWidth
+        { return nil }
+        guard !canvas.padScrubsAudio(at: point), let index = canvas.rowIndex(at: point.y),
               canvas.items.indices.contains(index),
               case let .message(row, _, _) = canvas.items[index],
               MessageOutboxPresentation.interactionMode(for: row.message).allowsMessageContextMenu,
@@ -136,5 +141,12 @@ final class PadTimelineSwipe: NSObject, UIGestureRecognizerDelegate {
         passedThreshold = false
         badge.removeFromSuperview()
         badge.transform = .identity
+    }
+}
+
+extension NativeTimelineCanvasView {
+    /// Whether a sideways drag here moves through a voice message or audio file.
+    func padScrubsAudio(at point: CGPoint) -> Bool {
+        voiceMessagePointerHit(at: point)?.control == .waveform
     }
 }

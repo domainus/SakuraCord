@@ -196,7 +196,7 @@ public nonisolated final class NSEvent: NSObject {
 
     public internal(set) nonisolated(unsafe) static var current: NSEvent?
     nonisolated(unsafe) static var lastLocation: CGPoint = .zero
-    static let offScreen = CGPoint(x: -100_000, y: -100_000)
+    public static let offScreen = CGPoint(x: -100_000, y: -100_000)
     nonisolated(unsafe) static var currentModifiers: ModifierFlags = []
 
     public class var mouseLocation: CGPoint { lastLocation }

@@ -544,12 +544,9 @@ extension UIView {
     }
 
     @objc func ak_swizzled_touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if routes(#selector(UIResponder.mouseUp(with:))), var mouse = mouseEvent(.leftMouseUp, touches, event) {
-            // A press that opened a menu must not also click what it landed on.
-            if PointerRouter.shared.didOpenMenu {
-                mouse = NSEvent(type: .leftMouseUp, location: NSEvent.offScreen, window: window)
-            }
-            mouseUp(with: mouse)
+        if routes(#selector(UIResponder.mouseUp(with:))) {
+            // A press that became a scroll, a swipe or a menu must not also click what it landed on.
+            mouseUp(with: NSEvent(type: .leftMouseUp, location: NSEvent.offScreen, window: window))
             return
         }
         ViewBridge.forward(self, #selector(UIResponder.touchesCancelled(_:with:)), touches as NSSet, event)
@@ -679,7 +676,10 @@ extension UIWindow {
                     clickCount: touch.tapCount,
                     buttonNumber: isSecondary ? 1 : 0
                 )
-                if NSEvent.dispatch(mouse) == nil { return }
+                // A view that never got the press must not get the drag or the click after it.
+                let isTaken = NSEvent.dispatch(mouse) == nil
+                if touch.phase == .began { PointerRouter.shared.pressIsTaken = isTaken }
+                if isTaken || PointerRouter.shared.pressIsTaken { return }
             }
         }
         ak_swizzled_sendEvent(event)
@@ -772,6 +772,8 @@ final class PointerRouter: NSObject, UIGestureRecognizerDelegate {
 
     /// Whether the touch now on screen, or the last one, opened a menu.
     fileprivate(set) var didOpenMenu = false
+    /// Whether an event monitor kept the touch now on screen from the views.
+    fileprivate var pressIsTaken = false
     private var pressedMenu: (menu: NSMenu, view: UIView)?
 
     /// Finds the menu a secondary click would open here. With none, the press is left

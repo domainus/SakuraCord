@@ -11,6 +11,8 @@ nonisolated enum PadLinks {
 }
 
 extension RichMediaItem {
+    var isImage: Bool { if case .image = kind { true } else { false } }
+
     var isPhotoOrVideo: Bool {
         switch kind {
         case .image, .video: canSave
