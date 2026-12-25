@@ -139,6 +139,11 @@ FILE_RULES = {
         # The sheet is plain white, where the form's white cards need its own background to show.
         (re.compile(r"\n *[.]scrollContentBackground\([.]hidden\)"), ""),
     ],
+    "NativeTimelineMediaViewerTransition.swift": [
+        # Every timeline update writes the sources it also reads. Unless equal ones count as
+        # unchanged, that write asks for the next update, and an open photo never lets go of the CPU.
+        (re.compile(r"struct MediaViewerTransitionSource [{]"), "struct MediaViewerTransitionSource: Equatable {"),
+    ],
     "NativeTimelineCanvasMediaOverlays.swift": [
         # The timeline is off the window while a video fills the screen, and must leave it playing.
         (re.compile(r"(func reconcileInlinePlayers\(\) [{].*?for \(key, player\) in inlinePlayers) [{]", re.S), r"\1 where !player.padIsFullScreen {"),
@@ -582,6 +587,10 @@ FILE_RULES = {
     ],
     # A UIScrollView is its own clip view, and vertical-only content has no sideways drift to pin.
     "NativeMessageTimelineView.swift": [
+        # Rows laid out for a passing width, as while the sidebar closes, would be kept as if made for
+        # the settled one, and the conversation would come back with its text off the screen.
+        (re.compile(r"( *for index in lowerBound [.][.]< lowerBound [+] count) [{](\n *cacheItemLayout\(items\[index\], layout: layouts\[index\]\))"),
+         r"\1 where !previewedRowIdentifiers.contains(items[index].identifier) {\2"),
         # Dragging down into the keyboard takes it along, as in Messages.
         (re.compile(r"( *)(scrollView[.]contentView[.]postsBoundsChangedNotifications = true\n)"), r"\1scrollView.keyboardDismissMode = .interactive\n\1\2"),
         # Turning a phone rewraps rows ahead of an update that changes neither the rows nor
