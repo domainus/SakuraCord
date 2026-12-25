@@ -332,6 +332,7 @@ FILE_RULES = {
         (re.compile(r"screen[.]displayLink\("), "CADisplayLink("),
     ],
     "SettingsView.swift": [
+        (re.compile(r"SettingsSidebar\(\n( *)"), r"SettingsSidebar(\n\1model: model,\n\1"),
         # A phone opens on the list, and moves on when something in it is chosen.
         (re.compile(r"(    @State private var columnVisibility: NavigationSplitViewVisibility = [.]all\n)"),
          lambda m: m.group(1) + "    @State private var padColumn: NavigationSplitViewColumn = .sidebar\n    @Environment(\\.dismiss) private var padDismiss\n"),
@@ -1070,7 +1071,21 @@ FILE_RULES = {
     "SakuraCordWelcomeMetalView.swift": [
         (re.compile(r"try device[.]makeDefaultLibrary\(bundle: [.]module\)"), "try device.makeLibrary(source: SakuraMetalSources.welcomePetals, options: nil)"),
     ],
+    "SettingsCatalog+MyAccount.swift": [
+        (re.compile(r'"devices", "logins"'), '"devices", "logins", "scan QR code"'),
+    ],
     "SettingsSidebar.swift": [
+        # The list is where Discord's own app has it.
+        (re.compile(r"(filter [{] [$]0[.]id != [.]myAccount [}]\) [{] page in\n.*?\n                    [}]\n)", re.S),
+         lambda m: m.group(1) + """                    Button { PadQRSignInSheet.present(model: model) } label: {
+                        Label("Scan QR Code", systemImage: "qrcode.viewfinder")
+                            .labelStyle(SettingsSidebarLabelStyle(isSelected: false))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+"""),
+        (re.compile(r"(struct SettingsSidebar: View [{]\n)"), r"\1    let model: AppModel\n"),
         # On a phone this list is a page of its own, on the same white sheet.
         (re.compile(r"[.]scrollContentBackground\([.]hidden\)"), ".scrollContentBackground(PadLayout.isPhoneSized ? .visible : .hidden)"),
         # A phone shows the list without the page, so no row is the current one.
