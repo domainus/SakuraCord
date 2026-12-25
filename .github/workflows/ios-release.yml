@@ -2,7 +2,8 @@ name: iOS release
 
 # Redeploys the install page and the AltStore source whenever a release changes.
 # iPad/release.sh on a Mac is the quick way to publish one; a manual run with a
-# version does the same here, from scratch.
+# version does the same here, from scratch (now with cached XcodeGen, SwiftPM
+# checkouts, and DerivedData intermediates).
 on:
   workflow_dispatch:
     inputs:
@@ -25,7 +26,45 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - run: command -v xcodegen || brew install xcodegen
+
+      - name: Cache XcodeGen
+        id: xcodegen-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/sakuracord-xcodegen
+          key: xcodegen-${{ runner.os }}-${{ runner.arch }}-v1
+
+      - name: Install XcodeGen
+        run: |
+          if [ -x "$HOME/.cache/sakuracord-xcodegen/bin/xcodegen" ]; then
+            echo "$HOME/.cache/sakuracord-xcodegen/bin" >> "$GITHUB_PATH"
+          elif command -v xcodegen >/dev/null 2>&1; then
+            mkdir -p "$HOME/.cache/sakuracord-xcodegen/bin"
+            cp "$(command -v xcodegen)" "$HOME/.cache/sakuracord-xcodegen/bin/xcodegen"
+          else
+            brew install xcodegen
+            mkdir -p "$HOME/.cache/sakuracord-xcodegen/bin"
+            cp "$(command -v xcodegen)" "$HOME/.cache/sakuracord-xcodegen/bin/xcodegen"
+          fi
+
+      # build-xcode.sh automatically skips SwiftPM network resolution when
+      # iPad/.build/xcode/SourcePackages/checkouts is present.
+      - name: Cache SwiftPM SourcePackages
+        uses: actions/cache@v6
+        with:
+          path: iPad/.build/xcode/SourcePackages
+          key: ios-spm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('iPad/Package.resolved', 'iPad/Package.swift') }}
+          restore-keys: ios-spm-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache Xcode DerivedData intermediates
+        uses: actions/cache@v6
+        with:
+          path: iPad/.build/xcode/Build/Intermediates.noindex
+          key: ios-dd-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('iPad/Package.resolved', 'iPad/project.yml') }}-${{ github.sha }}
+          restore-keys: |
+            ios-dd-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('iPad/Package.resolved', 'iPad/project.yml') }}-
+            ios-dd-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build and publish
         env:
           VERSION: ${{ inputs.version }}
@@ -52,9 +91,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            iPad/site
+            iPad/tools
       - name: List the releases
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" > "$RUNNER_TEMP/releases.json"
           python3 iPad/tools/make_source.py https://domainus.github.io/SakuraCord iPad/site/apps.json < "$RUNNER_TEMP/releases.json"
