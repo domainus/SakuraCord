@@ -81,10 +81,12 @@ extension DiscordRESTProvider {
         _ path: String,
         method: String,
         query: [URLQueryItem] = [],
-        body: [String: JSONValue]? = nil
+        body: [String: JSONValue]? = nil,
+        headers: [String: String] = [:],
+        mapFailure: (_ status: Int, _ discordCode: Int?) -> (any Error)? = { _, _ in nil }
     ) async throws {
-        let (data, response) = try await perform(path, method: method, query: query, body: body)
-        try validateEmptyResponse(data, response)
+        let (data, response) = try await perform(path, method: method, query: query, body: body, headers: headers)
+        try validateEmptyResponse(data, response, mapFailure: mapFailure)
     }
 
     func validateEmptyResponse(
@@ -421,6 +423,21 @@ extension DiscordRESTProvider {
             if context.headers["Authorization"] == nil,
                Self.isAuthenticationFailure(status: response.statusCode, discordCode: discordCode)
             {
+                if discordCode == AccountVerificationChallenge.discordCode {
+                    throw apiDiagnostics.coalescing(AccountVerificationChallenge(data: data), with: response)
+                }
+                // These can turn down one attempt with the same bare 401 as a dead
+                // session, so ask about the session itself: its own 401 stops it.
+                if Self.canRefuseLiveSession(path: path) {
+                    do {
+                        _ = try await perform("/users/@me", method: "GET")
+                    } catch ChatProviderError.unauthenticated {
+                        throw ChatProviderError.unauthenticated
+                    } catch {
+                        gatewayLogger.error("Could not check the session after \(route, privacy: .public) refused it")
+                    }
+                    return (data, response)
+                }
                 await stopAfterAuthenticationFailure(route: route)
                 throw apiDiagnostics.coalescing(ChatProviderError.unauthenticated, with: response)
             }
@@ -747,6 +764,10 @@ extension DiscordRESTProvider {
 
     static func isAuthenticationFailure(status: Int, discordCode: Int?) -> Bool {
         status == 401 || discordCode == 40001 || discordCode == 50014
+    }
+
+    static func canRefuseLiveSession(path: String) -> Bool {
+        path.hasPrefix("/users/@me/remote-auth") || path == "/mfa/finish" || path == "/auth/mfa/sms/send"
     }
 
     static func routeTemplate(method: String, path: String) -> String {

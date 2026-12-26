@@ -112,6 +112,12 @@ read on 15 November 2026 against a live READY.
   [attempt table](../PROTOCOL_BASELINE.md#attempt-budgets).
 - QR authentication uses a remote-auth v2 socket, ephemeral RSA key and approved
   ticket exchange. Its socket never receives the account authorization token.
+- Answering another device's QR code uses `POST /users/@me/remote-auth`, then
+  `/finish` or `/cancel` with its handshake token. Discord can answer a sensitive
+  action with a 401 carrying code `60003` and an `mfa` ticket: the session is still
+  valid. `POST /mfa/finish` returns the token the next attempt sends as
+  `X-Discord-MFA-Authorization`. A bare 401 from these routes stops the session
+  only when `GET /users/@me` is refused too.
 - Approved QR or stored credentials missing only installation identity get the
   bounded best-effort repair, then Gateway may start without that optional field.
   Do not replay login or add a pre-Gateway current-user GET.

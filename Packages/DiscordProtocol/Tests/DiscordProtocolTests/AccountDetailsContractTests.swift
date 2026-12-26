@@ -64,17 +64,89 @@ struct AccountDetailsContractTests {
     @Test func `answering a scanned sign-in code posts the handshake it was given`() async throws {
         let capture = RequestRecorder(RemoteSignInURLProtocol.captured)
         let provider = stubbedProvider(RemoteSignInURLProtocol.self, token: capture.id)
-        await #expect(throws: ChatProviderError.unauthenticated) { try await provider.beginRemoteSignIn(fingerprint: "code") }
+        await #expect(throws: ChatProviderError.unauthenticated) { try await provider.beginRemoteSignIn(fingerprint: "code", verification: nil) }
         await provider.receiveGatewayDispatchForTesting(name: "READY", data: try JSONDecoder().decode(JSONValue.self, from: Data(
             #"{"user":{"id":"1","username":"nova"},"guilds":[],"private_channels":[],"users":[]}"#.utf8
         )))
-        #expect(try await provider.beginRemoteSignIn(fingerprint: "code") == "handshake")
-        try await provider.finishRemoteSignIn(handshakeToken: "handshake")
+        #expect(try await provider.beginRemoteSignIn(fingerprint: "code", verification: nil) == "handshake")
+        try await provider.finishRemoteSignIn(handshakeToken: "handshake", verification: nil)
         try await provider.cancelRemoteSignIn(handshakeToken: "handshake")
         #expect(capture.requests.map(\.path) == ["", "/finish", "/cancel"].map { "/api/v9/users/@me/remote-auth" + $0 })
         #expect(capture.requests.allSatisfy { $0.method == "POST" })
         await provider.disconnect()
     }
+}
+
+/// Discord answers "prove it's you" and "not this login" with a 401 too. Taking those
+/// for a dead session logged people out of the app for scanning a code.
+struct RemoteSignInRefusalTests {
+    @Test func `being asked to verify keeps the session and the answer goes with the retry`() async throws {
+        let capture = RequestRecorder(RefusedSignInURLProtocol.captured)
+        let provider = try await signedInProvider(capture.id)
+        await #expect(throws: AccountVerificationChallenge(ticket: "mfa-ticket", methods: [.totp, .backup])) {
+            try await provider.finishRemoteSignIn(handshakeToken: "verify", verification: nil)
+        }
+        #expect(await !provider.requestSafetyCircuitIsOpen)
+        await #expect(throws: ChatProviderError.self) { try await provider.verifyAccount(ticket: "mfa-ticket", method: .totp, answer: "000000") }
+        let token = try await provider.verifyAccount(ticket: "mfa-ticket", method: .totp, answer: "123456")
+        try await provider.finishRemoteSignIn(handshakeToken: "verify", verification: token)
+        #expect(capture.requests.last?.value(forHTTPHeaderField: "X-Discord-MFA-Authorization") == "verified")
+        #expect(await !provider.requestSafetyCircuitIsOpen)
+        await provider.disconnect()
+    }
+
+    @Test(arguments: [true, false])
+    func `a bare 401 ends the session only when the session itself is refused`(isLive: Bool) async throws {
+        let capture = RequestRecorder(RefusedSignInURLProtocol.captured)
+        let provider = try await signedInProvider(capture.id + (isLive ? "" : "-dead"))
+        let error = await #expect(throws: ChatProviderError.self) {
+            try await provider.finishRemoteSignIn(handshakeToken: "refuse", verification: nil)
+        }
+        #expect((error == .unauthenticated) == !isLive)
+        #expect(await provider.requestSafetyCircuitIsOpen == !isLive)
+        await provider.disconnect()
+    }
+
+    private func signedInProvider(_ token: String) async throws -> DiscordRESTProvider {
+        let provider = stubbedProvider(RefusedSignInURLProtocol.self, token: token)
+        await provider.receiveGatewayDispatchForTesting(name: "READY", data: try JSONDecoder().decode(JSONValue.self, from: Data(
+            #"{"user":{"id":"1","username":"nova"},"guilds":[],"private_channels":[],"users":[]}"#.utf8
+        )))
+        return provider
+    }
+}
+
+private final class RefusedSignInURLProtocol: URLProtocol, @unchecked Sendable {
+    static let captured = Notification.Name("RefusedSignInCapturedRequest")
+    override static func canInit(with request: URLRequest) -> Bool { true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        NotificationCenter.default.post(name: Self.captured, object: request)
+        let body = request.httpBodyStream.map { stream in
+            stream.open()
+            defer { stream.close() }
+            var bytes = [UInt8](repeating: 0, count: 4096)
+            let count = stream.read(&bytes, maxLength: bytes.count)
+            return String(decoding: bytes.prefix(max(0, count)), as: UTF8.self)
+        } ?? ""
+        let isDead = request.value(forHTTPHeaderField: "Authorization")?.hasSuffix("-dead") == true
+        switch request.url?.lastPathComponent {
+        case "@me" where !isDead: respond(status: 200, body: #"{"id":"1","username":"nova"}"#)
+        case "finish" where request.url?.path.hasSuffix("/mfa/finish") == true:
+            body.contains("123456") ? respond(status: 200, body: #"{"token":"verified"}"#)
+                : respond(status: 400, body: #"{"message":"Invalid two-factor code","code":60008}"#)
+        case "finish" where request.value(forHTTPHeaderField: "X-Discord-MFA-Authorization") == "verified": respond(status: 204, body: "")
+        case "finish" where body.contains("verify"):
+            respond(status: 401, body: """
+            {"message":"Two factor is required for this operation","code":60003,"mfa":{"ticket":"mfa-ticket",
+             "methods":[{"type":"webauthn","challenge":"{}"},{"type":"totp","backup_codes_allowed":true},{"type":"backup"}]}}
+            """)
+        default: respond(status: 401, body: #"{"message":"401: Unauthorized","code":0}"#)
+        }
+    }
+
+    override func stopLoading() {}
 }
 
 private final class RemoteSignInURLProtocol: URLProtocol, @unchecked Sendable {

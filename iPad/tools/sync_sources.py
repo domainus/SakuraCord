@@ -847,6 +847,9 @@ FILE_RULES = {
         # UIKit has no resize(withOldSuperviewSize:) to call when the window turns.
         (re.compile(r"        self[.]frame = frame\n"), "        self.frame = frame\n        autoresizingMask = [.flexibleWidth, .flexibleHeight]\n"),
         (re.compile(r"override func resize\(withOldSuperviewSize"), "func resize(withOldSuperviewSize"),
+        # A sheet covers the root view, so what opens over one goes straight on the window.
+        (re.compile(r"window[.]contentView[?][.]superview [?][?] window[.]contentView$", re.M),
+         "(window.rootViewController?.presentedViewController == nil ? window.contentView?.superview : window) ?? window.contentView"),
     ],
     # iPadOS has no static code API and no way to run a downloaded app.
     "PullRequestBuildRecovery.swift": [

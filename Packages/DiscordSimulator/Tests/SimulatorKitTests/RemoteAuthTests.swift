@@ -45,17 +45,25 @@ struct RemoteAuthTests {
         let me = try #require(await simulator.world.primaryUserID)
         // The phone's own requests: scan the code, then approve it.
         let phoneToken = try #require(await simulator.world.tokens.first { $0.value == me }?.key)
-        func post(_ path: String, _ body: JSON) async throws -> (JSON?, Int) {
-            var request = URLRequest(url: URL(string: "http://127.0.0.1:\(simulator.port(.api))/api/v9/users/@me/remote-auth\(path)")!)
+        func post(_ path: String, _ body: JSON, verification: String? = nil) async throws -> (JSON?, Int) {
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:\(simulator.port(.api))/api/v9\(path)")!)
             request.httpMethod = "POST"
             request.setValue(phoneToken, forHTTPHeaderField: "Authorization")
+            request.setValue(verification, forHTTPHeaderField: "X-Discord-MFA-Authorization")
             request.httpBody = body.data()
             let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
             return (try? JSON.parse(data), (response as? HTTPURLResponse)?.statusCode ?? 0)
         }
-        #expect(try await post("", ["fingerprint": "unknown"]).1 == 404)
-        let handshake = try #require(try await post("", ["fingerprint": .string(fingerprint ?? "")]).0?["handshake_token"]?.stringValue)
-        #expect(try await post("/finish", ["handshake_token": .string(handshake)]).1 == 204)
+        #expect(try await post("/users/@me/remote-auth", ["fingerprint": "unknown"]).1 == 404)
+        let handshake = try #require(try await post("/users/@me/remote-auth", ["fingerprint": .string(fingerprint ?? "")]).0?["handshake_token"]?.stringValue)
+        // A two-factor account is asked for its code first; a wrong one can be corrected.
+        try await simulator.world.configureMFA(me, code: "123456", backupCodes: [], phone: nil)
+        let refused = try await post("/users/@me/remote-auth/finish", ["handshake_token": .string(handshake)])
+        #expect(refused.1 == 401 && refused.0?["code"]?.intValue == 60003)
+        let mfaTicket = try #require(refused.0?["mfa"]?["ticket"])
+        #expect(try await post("/mfa/finish", ["ticket": mfaTicket, "mfa_type": "totp", "data": "000000"]).1 == 400)
+        let verification = try #require(try await post("/mfa/finish", ["ticket": mfaTicket, "mfa_type": "totp", "data": "123456"]).0?["token"]?.stringValue)
+        #expect(try await post("/users/@me/remote-auth/finish", ["handshake_token": .string(handshake)], verification: verification).1 == 204)
         let summary = String(bytes: try decrypt(try await receive()["encrypted_user_payload"]?.stringValue), encoding: .utf8) ?? ""
         #expect(summary.hasPrefix("\(me):0:"))
         let ticket = try #require(try await receive()["ticket"]?.stringValue)

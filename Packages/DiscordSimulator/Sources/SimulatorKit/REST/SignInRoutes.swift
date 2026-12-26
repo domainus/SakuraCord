@@ -29,10 +29,20 @@ enum SignInRoutes {
         }
         for (answer, approve) in [("finish", true), ("cancel", false)] {
             routes["POST /api/v9/users/@me/remote-auth/\(answer)"] = { context in
+                if approve, let challenge = await context.world.verificationChallenge(
+                    for: context.userID, answered: context.request.header("X-Discord-MFA-Authorization")
+                ) { return .json(challenge, status: 401) }
                 try await remoteAuth.answer(handshake: try context.json["handshake_token"]?.stringValue ?? "",
                                             userID: context.userID, approve: approve)
                 return .empty
             }
+        }
+        routes["POST /api/v9/mfa/finish"] = { context in
+            let body = try context.json
+            return .json(try await context.world.verify(
+                ticket: body["ticket"]?.stringValue ?? "", answer: body["data"]?.stringValue ?? "",
+                method: body["mfa_type"]?.stringValue ?? "", userID: context.userID
+            ))
         }
     }
 }
@@ -46,6 +56,8 @@ public struct SignInState: Sendable {
     public var phones: [Snowflake: String] = [:]
     /// Login tickets awaiting a second factor.
     var tickets: [String: Snowflake] = [:]
+    /// Tokens that answered a challenge for a sensitive action.
+    var verifications: [String: Snowflake] = [:]
 }
 
 extension World {
@@ -67,6 +79,33 @@ extension World {
 
     func completeMFA(ticket: String, code: String, method: String) throws -> JSON {
         let userID = try mfaUser(ticket: ticket)
+        try spend(ticket: ticket, code: code, method: method, of: userID)
+        return try signedIn(userID)
+    }
+
+    /// Discord's 401 for a sensitive action by a two-factor account, or nil once `answered`.
+    /// Which routes Discord protects this way isn't published; here it is approving a QR sign-in.
+    func verificationChallenge(for userID: Snowflake, answered: String?) -> JSON? {
+        guard signIn.authenticatorCodes[userID] != nil, answered.flatMap({ signIn.verifications[$0] }) != userID else { return nil }
+        let ticket = random.urlSafeString(64)
+        signIn.tickets[ticket] = userID
+        var methods: [JSON] = [["type": "totp", "backup_codes_allowed": true]]
+        if signIn.phones[userID] != nil { methods.append(["type": "sms"]) }
+        if !(signIn.backupCodes[userID] ?? []).isEmpty { methods.append(["type": "backup"]) }
+        return ["message": "Two factor is required for this operation", "code": 60003,
+                "mfa": ["ticket": .string(ticket), "methods": .array(methods)]]
+    }
+
+    /// `POST /mfa/finish`
+    func verify(ticket: String, answer: String, method: String, userID: Snowflake) throws -> JSON {
+        guard try mfaUser(ticket: ticket) == userID else { throw WorldError.unauthorized }
+        try spend(ticket: ticket, code: answer, method: method, of: userID)
+        let token = random.urlSafeString(64)
+        signIn.verifications[token] = userID
+        return ["token": .string(token)]
+    }
+
+    private func spend(ticket: String, code: String, method: String, of userID: Snowflake) throws {
         let digits = code.filter { !$0.isWhitespace && $0 != "-" }
         let accepted = switch method {
         case "backup": signIn.backupCodes[userID]?.remove(digits.lowercased()) != nil
@@ -75,7 +114,6 @@ extension World {
         }
         guard accepted else { throw WorldError(status: 400, code: 60008, message: "Invalid two-factor code") }
         signIn.tickets[ticket] = nil
-        return try signedIn(userID)
     }
 
     /// The token answer that ends a sign-in, after the password or the second factor.

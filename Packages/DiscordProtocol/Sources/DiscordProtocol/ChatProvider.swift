@@ -69,9 +69,12 @@ public protocol ChatProvider: Sendable {
     func accountDetails() async throws -> AccountDetails
     func accountDevices() async throws -> [AccountDevice]
     /// Tells the device showing this sign-in QR code who scanned it. The returned token answers it.
-    func beginRemoteSignIn(fingerprint: String) async throws -> String
-    func finishRemoteSignIn(handshakeToken: String) async throws
+    /// `verification` answers an `AccountVerificationChallenge` from an earlier attempt.
+    func beginRemoteSignIn(fingerprint: String, verification: String?) async throws -> String
+    func finishRemoteSignIn(handshakeToken: String, verification: String?) async throws
     func cancelRemoteSignIn(handshakeToken: String) async throws
+    func verifyAccount(ticket: String, method: AccountVerificationMethod, answer: String) async throws -> String
+    func sendVerificationText(ticket: String) async throws
     func profile(for userID: UserID, in guildID: GuildID?) async throws -> UserProfile
     func profileEditingSnapshot(in scope: ProfileEditingScope) async throws -> ProfileEditingSnapshot
     func cachedProfileEditingSnapshot(in scope: ProfileEditingScope) async throws -> ProfileEditingSnapshot?
@@ -510,15 +513,23 @@ public extension ChatProvider {
         throw ChatProviderError.invalidRequest("Logged-in devices are unavailable for this session.")
     }
 
-    func beginRemoteSignIn(fingerprint: String) async throws -> String {
+    func beginRemoteSignIn(fingerprint: String, verification: String?) async throws -> String {
         throw ChatProviderError.invalidRequest("QR code sign-in is unavailable for this session.")
     }
 
-    func finishRemoteSignIn(handshakeToken: String) async throws {
+    func finishRemoteSignIn(handshakeToken: String, verification: String?) async throws {
         throw ChatProviderError.invalidRequest("QR code sign-in is unavailable for this session.")
     }
 
     func cancelRemoteSignIn(handshakeToken: String) async throws {}
+
+    func verifyAccount(ticket: String, method: AccountVerificationMethod, answer: String) async throws -> String {
+        throw ChatProviderError.invalidRequest("Account verification is unavailable for this session.")
+    }
+
+    func sendVerificationText(ticket: String) async throws {
+        throw ChatProviderError.invalidRequest("Account verification is unavailable for this session.")
+    }
 
     func profileWidgetCatalogue(developer: Bool) async throws -> [ProfileApplicationWidget] {
         throw ChatProviderError.invalidRequest("Application widgets are unavailable for this session.")
