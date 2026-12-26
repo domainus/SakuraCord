@@ -204,6 +204,7 @@ public actor DiscordRESTProvider: PendingCredentialChatProvider {
     var guildSubscriptionTaskIDs: [GuildID: UUID] = [:]
     var memberListRefreshRetryAttempts: [GuildID: Set<String>] = [:]
     var cachedGatewayUsersByID: [String: UserDTO] = [:]
+    var cachedGatewayDomainUsersByID: [String: User] = [:]
     var cachedGatewayUserOrder: [String] = []
     var cachedGatewayUserIDs: Set<String> = []
     var messageSearchUserIDs: Set<UserID> = []

@@ -13,7 +13,7 @@ import SakuraCordModels
 ///    lets Discord send compact `data_mode: "partial"` diffs instead of every
 ///    guild's complete channel/role/emoji/sticker arrays.
 struct DiscordGatewayFastCache: Codable, Sendable {
-    static let currentSchemaVersion = 1
+    static let currentSchemaVersion = 2
     /// Discord reliably retains resumable sessions for a couple of minutes.
     static let maximumResumeAgeSeconds: TimeInterval = 120
 
@@ -28,10 +28,14 @@ struct DiscordGatewayFastCache: Codable, Sendable {
         var gatewayGuildIDs: [GuildID]
         var privateChannels: [Channel]
         var channelsByGuildID: [GuildID: [Channel]]
-        var channelDTOsByGuildID: [GuildID: [CachedChannelDTORecord]]
-        var rolesByGuildID: [GuildID: [CachedGuildRoleDTORecord]]
-        var emojisByGuildID: [GuildID: [DiscordEmoji]]
-        var stickersByGuildID: [GuildID: [MessageSticker]]
+        /// Only populated for guilds absent from `guildVersions` so the cache
+        /// does not serialize duplicate channel/role/emoji/sticker arrays.
+        var fallbackChannelDTOsByGuildID: [GuildID: [CachedChannelDTORecord]]
+        var fallbackRolesByGuildID: [GuildID: [CachedGuildRoleDTORecord]]
+        var fallbackEmojisByGuildID: [GuildID: [DiscordEmoji]]
+        var fallbackStickersByGuildID: [GuildID: [MessageSticker]]
+        var currentMembersByGuildID: [GuildID: Member]
+        var relationships: [Relationship]
         var readStates: [ChannelReadState]
         var notificationSettings: [GuildNotificationSettings]
         var usesNewNotifications: Bool

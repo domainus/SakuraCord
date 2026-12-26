@@ -330,13 +330,31 @@ extension AppModel {
             reconcilePrivateCallSounds()
             readState.applyInitialState(initialReadState)
         }
-        let initialAccess = await prepareBootstrapInitialAccess(account: account)
-        guard let initialAccess else { return }
-        guard canPublishBootstrap(for: account) else { return }
-        AppPerformanceSignposts.measureSync("BootstrapUnreadAccessPublication") {
-            applyUnreadAccessProjection(initialAccess)
+        let deferFullUnreadAccess = !isEphemeral && account != nil && value.channels.count > 200
+        let deferredFullAccessTask: Task<UnreadAccessProjection?, Never>?
+        if deferFullUnreadAccess, let account {
+            let initialGuildChannels = value.channels.filter { channel in
+                initialGuildID == nil ? channel.guildID == nil : channel.guildID == initialGuildID
+            }
+            AppPerformanceSignposts.measureSync("BootstrapUnreadAccessPublication") {
+                applyUnreadAccessProjection(
+                    unreadAccessProjection(for: initialGuildChannels),
+                    replacingChannelIDs: Set(initialGuildChannels.map(\.id))
+                )
+            }
+            deferredFullAccessTask = Task { [weak self] in
+                await self?.prepareBootstrapUnreadAccessProjection(account: account)
+            }
+        } else {
+            deferredFullAccessTask = nil
+            let initialAccess = await prepareBootstrapInitialAccess(account: account)
+            guard let initialAccess else { return }
+            guard canPublishBootstrap(for: account) else { return }
+            AppPerformanceSignposts.measureSync("BootstrapUnreadAccessPublication") {
+                applyUnreadAccessProjection(initialAccess)
+            }
+            requestCoalescedUnreadPresentationRefresh()
         }
-        requestCoalescedUnreadPresentationRefresh()
         publishBootstrapAuthenticationState()
         if publishesSessionState {
             sessionState = .workspace
@@ -345,27 +363,44 @@ extension AppModel {
             from: value,
             account: account,
             statusRevision: statusRevision
-        ) else { return }
-        guard canPublishBootstrap(for: account) else { return }
+        ) else {
+            deferredFullAccessTask?.cancel()
+            return
+        }
+        guard canPublishBootstrap(for: account) else {
+            deferredFullAccessTask?.cancel()
+            return
+        }
         await AppPerformanceSignposts.measure("BootstrapInitialGuildActivation") {
             await activateGuild(
                 initialGuildID,
                 account: account
             )
         }
-        guard canPublishBootstrap(for: account) else { return }
+        guard canPublishBootstrap(for: account) else {
+            deferredFullAccessTask?.cancel()
+            return
+        }
         if let retainedChannel,
            retainedChannel.guildID == initialGuildID,
            conversationAccess(for: retainedChannel).isReadable,
            selectedChannelID != retainedChannel.id
         {
             selectedChannelID = retainedChannel.id
-        } else if hadCachedLaunchSnapshot,
-                  selectedChannelID != nil,
-                  channelLoadTask == nil,
-                  selectedChannel?.kind != .forum
-        {
-            refreshSelectedChannelPreservingHistory()
+        } else if hadCachedLaunchSnapshot, let selectedChannel {
+            if selectedChannel.kind == .forum {
+                beginForumLoad()
+            } else {
+                refreshSelectedChannelPreservingHistory()
+            }
+        }
+        if let deferredFullAccessTask {
+            if let fullAccess = await deferredFullAccessTask.value,
+               canPublishBootstrap(for: account)
+            {
+                applyUnreadAccessProjection(fullAccess)
+                requestCoalescedUnreadPresentationRefresh()
+            }
         }
         await accountPersistence
         guard canPublishBootstrap(for: account) else { return }
@@ -595,14 +630,8 @@ extension AppModel {
     func refreshSupportedCapabilities(
         for session: AppModelAccountSession
     ) async {
-        var values: Set<ChatCapability> = []
-        for capability in ChatCapability.allCases {
-            let supported = await session.provider.supports(capability)
-            guard isCurrentAccountSession(session) else { return }
-            if supported {
-                values.insert(capability)
-            }
-        }
+        let values = await session.provider.supportedCapabilities()
+        guard isCurrentAccountSession(session) else { return }
         supportedCapabilities = values
     }
 

@@ -1047,7 +1047,10 @@ struct GatewayPayloadFramer {
 }
 
 private final class GatewayZstdStreamDecoder {
+    private static let destinationCapacity = 256 * 1024
+
     private let context: OpaquePointer
+    private let destination: UnsafeMutablePointer<UInt8>
     private let maximumCompressedBufferSize: Int
     private let maximumDecompressedPayloadSize: Int
 
@@ -1056,11 +1059,13 @@ private final class GatewayZstdStreamDecoder {
             throw GatewaySessionError.decompressionFailed
         }
         self.context = context
+        destination = UnsafeMutablePointer<UInt8>.allocate(capacity: Self.destinationCapacity)
         self.maximumCompressedBufferSize = maximumCompressedBufferSize
         self.maximumDecompressedPayloadSize = maximumDecompressedPayloadSize
     }
 
     deinit {
+        destination.deallocate()
         ZSTD_freeDCtx(context)
     }
 
@@ -1073,15 +1078,14 @@ private final class GatewayZstdStreamDecoder {
         guard !data.isEmpty else { return [] }
 
         var output = Data()
+        output.reserveCapacity(min(maximumDecompressedPayloadSize, max(data.count * 4, 4096)))
         try data.withUnsafeBytes { sourceBytes in
             var input = ZSTD_inBuffer(
                 src: sourceBytes.baseAddress,
                 size: sourceBytes.count,
                 pos: 0
             )
-            let destinationCapacity = 64 * 1024
-            let destination = UnsafeMutablePointer<UInt8>.allocate(capacity: destinationCapacity)
-            defer { destination.deallocate() }
+            let destinationCapacity = Self.destinationCapacity
 
             while true {
                 let previousInputPosition = input.pos

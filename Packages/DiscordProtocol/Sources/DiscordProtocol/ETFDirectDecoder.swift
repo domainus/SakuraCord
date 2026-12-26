@@ -46,12 +46,13 @@ struct ETFScannedEnvelope: Sendable {
 }
 
 /// Direct `Swift.Decoder` over Erlang External Term Format (ETF) bytes.
-/// Skips unused map entries in O(bytes) with zero heap allocations and only
-/// decodes the fields requested by the target `Decodable` type.
+/// Skips unused map entries without allocating `String` keys or `Dictionary`
+/// tables for normal DTO objects, and propagates element end offsets so nested
+/// arrays do not rescan elements they just decoded.
 enum ETFDirectDecoder {
-    /// Scans and validates an ETF Gateway envelope frame. Returns `nil` only
-    /// if the top-level term is not a map; throws `GatewaySessionError.malformedPayload`
-    /// on malformed ETF structure or invalid bounds.
+    /// Scans and validates an ETF Gateway envelope frame. Throws
+    /// `GatewaySessionError.malformedPayload` on malformed ETF structure or
+    /// invalid bounds.
     static func scanEnvelope(_ data: Data) throws -> ETFScannedEnvelope {
         try data.withUnsafeBytes { rawBytes in
             let bytes = rawBytes.bindMemory(to: UInt8.self)
@@ -72,26 +73,25 @@ enum ETFDirectDecoder {
             var dataOffset: Int?
 
             for _ in 0 ..< count {
-                let key = try reader.readMapKey(depth: 1)
+                let keySpan = try reader.readMapKeySpan(depth: 1)
                 let valueOffset = reader.index
-                switch key {
-                case "op":
+                if keySpan.length == 2, reader.matchesASCII("op", at: keySpan.start, length: 2) {
                     op = try reader.readExactInt()
-                case "s":
+                } else if keySpan.length == 1, reader.matchesASCII("s", at: keySpan.start, length: 1) {
                     if try reader.peekIsNil() {
                         try reader.skipTerm(depth: 1)
                         sequence = nil
                     } else {
                         sequence = try reader.readExactInt()
                     }
-                case "t":
+                } else if keySpan.length == 1, reader.matchesASCII("t", at: keySpan.start, length: 1) {
                     if try reader.peekIsNil() {
                         try reader.skipTerm(depth: 1)
                         eventName = nil
                     } else {
                         eventName = try reader.readStringTerm()
                     }
-                case "d":
+                } else if keySpan.length == 1, reader.matchesASCII("d", at: keySpan.start, length: 1) {
                     if try reader.peekIsNil() {
                         try reader.skipTerm(depth: 1)
                         dataOffset = nil
@@ -99,7 +99,7 @@ enum ETFDirectDecoder {
                         dataOffset = valueOffset
                         try reader.skipTerm(depth: 1)
                     }
-                default:
+                } else {
                     try reader.skipTerm(depth: 1)
                 }
             }
@@ -117,13 +117,12 @@ enum ETFDirectDecoder {
                         minimumBytesPerElement: 2
                     )
                     for _ in 0 ..< readyCount {
-                        let key = try readyReader.readMapKey(depth: 1)
-                        switch key {
-                        case "session_id":
+                        let keySpan = try readyReader.readMapKeySpan(depth: 1)
+                        if keySpan.length == 10, readyReader.matchesASCII("session_id", at: keySpan.start, length: 10) {
                             readySessionID = try? readyReader.readStringTerm()
-                        case "resume_gateway_url":
+                        } else if keySpan.length == 18, readyReader.matchesASCII("resume_gateway_url", at: keySpan.start, length: 18) {
                             readyResumeGatewayURL = try? readyReader.readStringTerm()
-                        default:
+                        } else {
                             try readyReader.skipTerm(depth: 1)
                         }
                         if readySessionID != nil, readyResumeGatewayURL != nil {
@@ -148,13 +147,16 @@ enum ETFDirectDecoder {
         _ type: Value.Type,
         from slice: ETFDispatchSlice
     ) throws -> Value {
-        let storage = ETFBackingData(data: slice.data)
-        let decoder = ETFDecoderImplementation(
-            storage: storage,
-            offset: slice.termOffset,
-            codingPath: []
-        )
-        return try Value(from: decoder)
+        try slice.data.withUnsafeBytes { rawBytes in
+            let storage = ETFBackingData(bytes: rawBytes.bindMemory(to: UInt8.self))
+            let decoder = ETFDecoderImplementation(
+                storage: storage,
+                offset: slice.termOffset,
+                codingPath: [],
+                endOffsetBox: nil
+            )
+            return try Value(from: decoder)
+        }
     }
 
     static func materializeJSONValue(from slice: ETFDispatchSlice) throws -> JSONValue {
@@ -168,60 +170,85 @@ enum ETFDirectDecoder {
     }
 }
 
-/// Reference-counted wrapper holding the ETF `Data` backing buffer so nested
-/// decoding containers pass a pointer instead of copying `Data` structs.
+/// Holds the pinned `UnsafeBufferPointer<UInt8>` for the duration of a single
+/// synchronous `ETFDirectDecoder.decode(_:from:)` call.
 private final class ETFBackingData {
-    let data: Data
+    let bytes: UnsafeBufferPointer<UInt8>
 
-    init(data: Data) {
-        self.data = data
+    init(bytes: UnsafeBufferPointer<UInt8>) {
+        self.bytes = bytes
     }
 
-    func withReader<Result>(
-        at offset: Int,
-        _ body: (inout ETFByteReader) throws -> Result
-    ) rethrows -> Result {
-        try data.withUnsafeBytes { rawBytes in
-            var reader = ETFByteReader(
-                bytes: rawBytes.bindMemory(to: UInt8.self),
-                index: offset
-            )
-            return try body(&reader)
-        }
+    @inline(__always)
+    func makeReader(at offset: Int) -> ETFByteReader {
+        ETFByteReader(bytes: bytes, index: offset)
     }
+}
+
+/// Records the byte offset immediately after a decoded term so parent unkeyed
+/// containers can advance in O(1) without calling `skipTerm` a second time.
+private final class ETFEndOffsetBox {
+    var endOffset: Int = -1
+}
+
+private struct ETFMapEntry {
+    /// Start offset of the raw UTF-8 key bytes when `keyLength >= 0`, or the
+    /// ETF tag offset of the key term when `keyLength == -1` (fallback keys
+    /// such as integers, floats, bigints, or `"nil"`/`"undefined"` atoms).
+    let keyStart: Int
+    let keyLength: Int
+    let valueOffset: Int
 }
 
 private struct ETFDecoderImplementation: Decoder {
     let storage: ETFBackingData
     let offset: Int
     let codingPath: [any CodingKey]
+    let endOffsetBox: ETFEndOffsetBox?
     let userInfo: [CodingUserInfoKey: Any] = [:]
 
     func container<Key: CodingKey>(
         keyedBy type: Key.Type
     ) throws -> KeyedDecodingContainer<Key> {
-        let entries: [String: Int] = try storage.withReader(at: offset) { reader in
-            guard try reader.readByte() == 116 else { // MAP_EXT
-                throw etfTypeMismatch([String: Any].self, codingPath: codingPath)
-            }
-            let count = try reader.checkedCollectionCount(
-                reader.checkedCount(reader.readUInt32()),
-                minimumBytesPerElement: 2
-            )
-            var offsets: [String: Int] = [:]
-            offsets.reserveCapacity(count)
-            for _ in 0 ..< count {
-                let key = try reader.readMapKey(depth: 1)
-                let valueOffset = reader.index
-                offsets[key] = valueOffset
-                try reader.skipTerm(depth: 1)
-            }
-            return offsets
+        var reader = storage.makeReader(at: offset)
+        guard try reader.readByte() == 116 else { // MAP_EXT
+            throw etfTypeMismatch([String: Any].self, codingPath: codingPath)
         }
+        let count = try reader.checkedCollectionCount(
+            reader.checkedCount(reader.readUInt32()),
+            minimumBytesPerElement: 2
+        )
+        var entries: [ETFMapEntry] = []
+        entries.reserveCapacity(count)
+        for _ in 0 ..< count {
+            let span = try reader.readMapKeySpan(depth: 1)
+            let valueOffset = reader.index
+            entries.append(
+                ETFMapEntry(keyStart: span.start, keyLength: span.length, valueOffset: valueOffset)
+            )
+            try reader.skipTerm(depth: 1)
+        }
+        endOffsetBox?.endOffset = reader.index
+
+        // Build a hash index only for large dictionary-style maps; normal DTO
+        // structs (<= 48 fields) scan the compact entry array with zero heap
+        // allocations for String keys or Dictionary buckets.
+        var lookupIndex: [String: Int]?
+        if count > 48 {
+            var dict: [String: Int] = [:]
+            dict.reserveCapacity(count)
+            for entry in entries {
+                let keyString = try reader.decodeKeyString(entry: entry)
+                dict[keyString] = entry.valueOffset
+            }
+            lookupIndex = dict
+        }
+
         return KeyedDecodingContainer(
             ETFKeyedDecodingContainer<Key>(
                 storage: storage,
                 entries: entries,
+                lookupIndex: lookupIndex,
                 mapOffset: offset,
                 codingPath: codingPath
             )
@@ -229,44 +256,59 @@ private struct ETFDecoderImplementation: Decoder {
     }
 
     func unkeyedContainer() throws -> any UnkeyedDecodingContainer {
-        let descriptor = try storage.withReader(at: offset) { reader -> ETFUnkeyedDescriptor in
-            let tag = try reader.readByte()
-            switch tag {
-            case 106: // NIL_EXT
-                return .terms(count: 0, firstOffset: reader.index)
-            case 108: // LIST_EXT
-                let count = try reader.checkedCollectionCount(
-                    reader.checkedCount(reader.readUInt32()),
-                    minimumBytesPerElement: 1,
-                    trailingBytes: 1
-                )
-                return .terms(count: count, firstOffset: reader.index)
-            case 104: // SMALL_TUPLE_EXT
-                let count = try reader.checkedCollectionCount(
-                    Int(reader.readByte()),
-                    minimumBytesPerElement: 1
-                )
-                return .terms(count: count, firstOffset: reader.index)
-            case 105: // LARGE_TUPLE_EXT
-                let count = try reader.checkedCollectionCount(
-                    reader.checkedCount(reader.readUInt32()),
-                    minimumBytesPerElement: 1
-                )
-                return .terms(count: count, firstOffset: reader.index)
-            case 107: // STRING_EXT (optimized Erlang byte list)
-                let count = Int(try reader.readUInt16())
-                guard count <= reader.remainingBytes else {
+        var reader = storage.makeReader(at: offset)
+        let tag = try reader.readByte()
+        let descriptor: ETFUnkeyedDescriptor
+        switch tag {
+        case 106: // NIL_EXT
+            descriptor = .terms(count: 0, firstOffset: reader.index, hasListTail: false)
+            endOffsetBox?.endOffset = reader.index
+        case 108: // LIST_EXT
+            let count = try reader.checkedCollectionCount(
+                reader.checkedCount(reader.readUInt32()),
+                minimumBytesPerElement: 1,
+                trailingBytes: 1
+            )
+            descriptor = .terms(count: count, firstOffset: reader.index, hasListTail: true)
+            if count == 0 {
+                guard try reader.readByte() == 106 else {
                     throw GatewaySessionError.malformedPayload
                 }
-                return .byteString(count: count, firstOffset: reader.index)
-            default:
-                throw etfTypeMismatch([Any].self, codingPath: codingPath)
+                endOffsetBox?.endOffset = reader.index
             }
+        case 104: // SMALL_TUPLE_EXT
+            let count = try reader.checkedCollectionCount(
+                Int(reader.readByte()),
+                minimumBytesPerElement: 1
+            )
+            descriptor = .terms(count: count, firstOffset: reader.index, hasListTail: false)
+            if count == 0 {
+                endOffsetBox?.endOffset = reader.index
+            }
+        case 105: // LARGE_TUPLE_EXT
+            let count = try reader.checkedCollectionCount(
+                reader.checkedCount(reader.readUInt32()),
+                minimumBytesPerElement: 1
+            )
+            descriptor = .terms(count: count, firstOffset: reader.index, hasListTail: false)
+            if count == 0 {
+                endOffsetBox?.endOffset = reader.index
+            }
+        case 107: // STRING_EXT (optimized Erlang byte list)
+            let count = Int(try reader.readUInt16())
+            guard count <= reader.remainingBytes else {
+                throw GatewaySessionError.malformedPayload
+            }
+            descriptor = .byteString(count: count, firstOffset: reader.index)
+            endOffsetBox?.endOffset = reader.index + count
+        default:
+            throw etfTypeMismatch([Any].self, codingPath: codingPath)
         }
         return ETFUnkeyedDecodingContainer(
             storage: storage,
             descriptor: descriptor,
-            codingPath: codingPath
+            codingPath: codingPath,
+            endOffsetBox: endOffsetBox
         )
     }
 
@@ -274,47 +316,69 @@ private struct ETFDecoderImplementation: Decoder {
         ETFSingleValueDecodingContainer(
             storage: storage,
             offset: offset,
-            codingPath: codingPath
+            codingPath: codingPath,
+            endOffsetBox: endOffsetBox
         )
     }
 }
 
 private enum ETFUnkeyedDescriptor {
-    case terms(count: Int, firstOffset: Int)
+    case terms(count: Int, firstOffset: Int, hasListTail: Bool)
     case byteString(count: Int, firstOffset: Int)
 
     var count: Int {
         switch self {
-        case let .terms(count, _), let .byteString(count, _): count
+        case let .terms(count, _, _), let .byteString(count, _): count
         }
     }
 
     var firstOffset: Int {
         switch self {
-        case let .terms(_, offset), let .byteString(_, offset): offset
+        case let .terms(_, offset, _), let .byteString(_, offset): offset
+        }
+    }
+
+    var hasListTail: Bool {
+        switch self {
+        case let .terms(_, _, hasListTail): hasListTail
+        case .byteString: false
         }
     }
 }
 
 private struct ETFKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingContainerProtocol {
     let storage: ETFBackingData
-    let entries: [String: Int]
+    let entries: [ETFMapEntry]
+    let lookupIndex: [String: Int]?
     let mapOffset: Int
     let codingPath: [any CodingKey]
 
     var allKeys: [Key] {
-        entries.keys.compactMap(Key.init(stringValue:))
+        if let lookupIndex {
+            return lookupIndex.keys.compactMap(Key.init(stringValue:))
+        }
+        var seen: Set<String> = []
+        seen.reserveCapacity(entries.count)
+        var keys: [Key] = []
+        keys.reserveCapacity(entries.count)
+        let reader = storage.makeReader(at: 0)
+        for entry in entries {
+            guard let string = try? reader.decodeKeyString(entry: entry) else { continue }
+            if seen.insert(string).inserted, let key = Key(stringValue: string) {
+                keys.append(key)
+            }
+        }
+        return keys
     }
 
     func contains(_ key: Key) -> Bool {
-        entries[key.stringValue] != nil
+        valueOffset(forKey: key) != nil
     }
 
     func decodeNil(forKey key: Key) throws -> Bool {
-        let valueOffset = try requiredOffset(forKey: key)
-        return try storage.withReader(at: valueOffset) { reader in
-            try reader.peekIsNil()
-        }
+        let offset = try requiredOffset(forKey: key)
+        var reader = storage.makeReader(at: offset)
+        return try reader.peekIsNil()
     }
 
     func decode(_ type: Bool.Type, forKey key: Key) throws -> Bool {
@@ -378,19 +442,85 @@ private struct ETFKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingContainer
         forKey key: Key
     ) throws -> Value {
         let valueOffset = try requiredOffset(forKey: key)
-        if type == JSONValue.self {
-            let value = try storage.withReader(at: valueOffset) { reader in
-                try reader.parseJSONValue(depth: 0)
-            }
-            if let result = value as? Value { return result }
-        }
-        return try Value(
-            from: ETFDecoderImplementation(
-                storage: storage,
-                offset: valueOffset,
-                codingPath: codingPath
-            )
-        )
+        return try decodeValue(type, at: valueOffset)
+    }
+
+    func decodeIfPresent(_ type: Bool.Type, forKey key: Key) throws -> Bool? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent(_ type: String.Type, forKey key: Key) throws -> String? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent(_ type: Double.Type, forKey key: Key) throws -> Double? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent(_ type: Float.Type, forKey key: Key) throws -> Float? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent(_ type: Int.Type, forKey key: Key) throws -> Int? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent(_ type: Int8.Type, forKey key: Key) throws -> Int8? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent(_ type: Int16.Type, forKey key: Key) throws -> Int16? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent(_ type: Int32.Type, forKey key: Key) throws -> Int32? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent(_ type: Int64.Type, forKey key: Key) throws -> Int64? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent(_ type: UInt.Type, forKey key: Key) throws -> UInt? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent(_ type: UInt8.Type, forKey key: Key) throws -> UInt8? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent(_ type: UInt16.Type, forKey key: Key) throws -> UInt16? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent(_ type: UInt32.Type, forKey key: Key) throws -> UInt32? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent(_ type: UInt64.Type, forKey key: Key) throws -> UInt64? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try singleValue(at: offset).decode(type)
+    }
+
+    func decodeIfPresent<Value: Decodable>(
+        _ type: Value.Type,
+        forKey key: Key
+    ) throws -> Value? {
+        guard let offset = try nonNilOffset(forKey: key) else { return nil }
+        return try decodeValue(type, at: offset)
     }
 
     func nestedContainer<NestedKey: CodingKey>(
@@ -405,15 +535,83 @@ private struct ETFKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingContainer
     }
 
     func superDecoder() throws -> any Decoder {
-        ETFDecoderImplementation(storage: storage, offset: mapOffset, codingPath: codingPath)
+        ETFDecoderImplementation(
+            storage: storage,
+            offset: mapOffset,
+            codingPath: codingPath,
+            endOffsetBox: nil
+        )
     }
 
     func superDecoder(forKey key: Key) throws -> any Decoder {
         try decoder(forKey: key)
     }
 
+    @inline(__always)
+    private func decodeValue<Value: Decodable>(_ type: Value.Type, at valueOffset: Int) throws -> Value {
+        if type == JSONValue.self {
+            var reader = storage.makeReader(at: valueOffset)
+            let value = try reader.parseJSONValue(depth: 0)
+            if let result = value as? Value { return result }
+        }
+        return try Value(
+            from: ETFDecoderImplementation(
+                storage: storage,
+                offset: valueOffset,
+                codingPath: codingPath,
+                endOffsetBox: nil
+            )
+        )
+    }
+
+    @inline(__always)
+    private func nonNilOffset(forKey key: Key) throws -> Int? {
+        guard let offset = valueOffset(forKey: key) else { return nil }
+        var reader = storage.makeReader(at: offset)
+        if try reader.peekIsNil() { return nil }
+        return offset
+    }
+
+    @inline(__always)
+    private func valueOffset(forKey key: Key) -> Int? {
+        let keyString = key.stringValue
+        if let lookupIndex {
+            return lookupIndex[keyString]
+        }
+        guard !entries.isEmpty else { return nil }
+        var mutableKey = keyString
+        return mutableKey.withUTF8 { utf8 in
+            let targetLength = utf8.count
+            let targetBase = utf8.baseAddress
+            let bytesBase = storage.bytes.baseAddress
+            var index = entries.count - 1
+            while index >= 0 {
+                let entry = entries[index]
+                if entry.keyLength >= 0 {
+                    if entry.keyLength == targetLength {
+                        if targetLength == 0 {
+                            return entry.valueOffset
+                        }
+                        if let bytesBase, let targetBase,
+                           memcmp(bytesBase.advanced(by: entry.keyStart), targetBase, targetLength) == 0
+                        {
+                            return entry.valueOffset
+                        }
+                    }
+                } else {
+                    let reader = storage.makeReader(at: 0)
+                    if let decoded = try? reader.decodeKeyString(entry: entry), decoded == keyString {
+                        return entry.valueOffset
+                    }
+                }
+                index -= 1
+            }
+            return nil
+        }
+    }
+
     private func requiredOffset(forKey key: Key) throws -> Int {
-        guard let offset = entries[key.stringValue] else {
+        guard let offset = valueOffset(forKey: key) else {
             throw DecodingError.keyNotFound(
                 key,
                 .init(
@@ -429,15 +627,22 @@ private struct ETFKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingContainer
         ETFDecoderImplementation(
             storage: storage,
             offset: try requiredOffset(forKey: key),
-            codingPath: codingPath
+            codingPath: codingPath,
+            endOffsetBox: nil
         )
     }
 
     private func singleValue(forKey key: Key) throws -> ETFSingleValueDecodingContainer {
+        singleValue(at: try requiredOffset(forKey: key))
+    }
+
+    @inline(__always)
+    private func singleValue(at valueOffset: Int) -> ETFSingleValueDecodingContainer {
         ETFSingleValueDecodingContainer(
             storage: storage,
-            offset: try requiredOffset(forKey: key),
-            codingPath: codingPath
+            offset: valueOffset,
+            codingPath: codingPath,
+            endOffsetBox: nil
         )
     }
 }
@@ -446,17 +651,20 @@ private struct ETFUnkeyedDecodingContainer: UnkeyedDecodingContainer {
     let storage: ETFBackingData
     let descriptor: ETFUnkeyedDescriptor
     let codingPath: [any CodingKey]
+    let endOffsetBox: ETFEndOffsetBox?
     var currentIndex = 0
     var currentOffset: Int
 
     init(
         storage: ETFBackingData,
         descriptor: ETFUnkeyedDescriptor,
-        codingPath: [any CodingKey]
+        codingPath: [any CodingKey],
+        endOffsetBox: ETFEndOffsetBox?
     ) {
         self.storage = storage
         self.descriptor = descriptor
         self.codingPath = codingPath
+        self.endOffsetBox = endOffsetBox
         currentOffset = descriptor.firstOffset
     }
 
@@ -469,68 +677,126 @@ private struct ETFUnkeyedDecodingContainer: UnkeyedDecodingContainer {
         case .byteString:
             return false
         case .terms:
-            let (isNil, nextOffset) = try storage.withReader(at: currentOffset) { reader -> (Bool, Int) in
-                guard try reader.peekIsNil() else { return (false, reader.index) }
-                try reader.skipTerm(depth: 0)
-                return (true, reader.index)
-            }
-            if isNil {
-                currentOffset = nextOffset
-                currentIndex += 1
-            }
-            return isNil
+            var reader = storage.makeReader(at: currentOffset)
+            guard try reader.peekIsNil() else { return false }
+            try reader.skipTerm(depth: 0)
+            currentOffset = reader.index
+            currentIndex += 1
+            try finishIfAtEnd()
+            return true
         }
     }
 
-    mutating func decode(_ type: Bool.Type) throws -> Bool { try decodePrimitive(type) }
-    mutating func decode(_ type: String.Type) throws -> String { try decodePrimitive(type) }
-    mutating func decode(_ type: Double.Type) throws -> Double { try decodePrimitive(type) }
-    mutating func decode(_ type: Float.Type) throws -> Float { try decodePrimitive(type) }
-    mutating func decode(_ type: Int.Type) throws -> Int { try decodePrimitive(type) }
-    mutating func decode(_ type: Int8.Type) throws -> Int8 { try decodePrimitive(type) }
-    mutating func decode(_ type: Int16.Type) throws -> Int16 { try decodePrimitive(type) }
-    mutating func decode(_ type: Int32.Type) throws -> Int32 { try decodePrimitive(type) }
-    mutating func decode(_ type: Int64.Type) throws -> Int64 { try decodePrimitive(type) }
-    mutating func decode(_ type: UInt.Type) throws -> UInt { try decodePrimitive(type) }
-    mutating func decode(_ type: UInt8.Type) throws -> UInt8 { try decodePrimitive(type) }
-    mutating func decode(_ type: UInt16.Type) throws -> UInt16 { try decodePrimitive(type) }
-    mutating func decode(_ type: UInt32.Type) throws -> UInt32 { try decodePrimitive(type) }
-    mutating func decode(_ type: UInt64.Type) throws -> UInt64 { try decodePrimitive(type) }
+    mutating func decode(_ type: Bool.Type) throws -> Bool {
+        try ensureNotAtEnd()
+        guard case .terms = descriptor else {
+            throw etfTypeMismatch(type, codingPath: codingPath)
+        }
+        var reader = storage.makeReader(at: currentOffset)
+        guard let result = try reader.tryReadBoolTerm() else {
+            throw etfTypeMismatch(type, codingPath: codingPath)
+        }
+        currentOffset = reader.index
+        currentIndex += 1
+        try finishIfAtEnd()
+        return result
+    }
+
+    mutating func decode(_ type: String.Type) throws -> String {
+        try ensureNotAtEnd()
+        guard case .terms = descriptor else {
+            throw etfTypeMismatch(type, codingPath: codingPath)
+        }
+        var reader = storage.makeReader(at: currentOffset)
+        guard let result = try reader.tryReadStringOrBigIntTerm() else {
+            throw etfTypeMismatch(type, codingPath: codingPath)
+        }
+        currentOffset = reader.index
+        currentIndex += 1
+        try finishIfAtEnd()
+        return result
+    }
+
+    mutating func decode(_ type: Double.Type) throws -> Double {
+        try ensureNotAtEnd()
+        switch descriptor {
+        case .byteString:
+            var reader = storage.makeReader(at: currentOffset)
+            let byte = try reader.readByte()
+            currentOffset = reader.index
+            currentIndex += 1
+            return Double(byte)
+        case .terms:
+            var reader = storage.makeReader(at: currentOffset)
+            guard let result = try reader.tryReadNumberTerm() else {
+                throw etfTypeMismatch(type, codingPath: codingPath)
+            }
+            currentOffset = reader.index
+            currentIndex += 1
+            try finishIfAtEnd()
+            return result
+        }
+    }
+
+    mutating func decode(_ type: Float.Type) throws -> Float {
+        let number = try decode(Double.self)
+        guard number >= -Double(Float.greatestFiniteMagnitude),
+              number <= Double(Float.greatestFiniteMagnitude)
+        else { throw etfTypeMismatch(type, codingPath: codingPath) }
+        return Float(number)
+    }
+
+    mutating func decode(_ type: Int.Type) throws -> Int { try decodeInteger(type) }
+    mutating func decode(_ type: Int8.Type) throws -> Int8 { try decodeInteger(type) }
+    mutating func decode(_ type: Int16.Type) throws -> Int16 { try decodeInteger(type) }
+    mutating func decode(_ type: Int32.Type) throws -> Int32 { try decodeInteger(type) }
+    mutating func decode(_ type: Int64.Type) throws -> Int64 { try decodeInteger(type) }
+    mutating func decode(_ type: UInt.Type) throws -> UInt { try decodeInteger(type) }
+    mutating func decode(_ type: UInt8.Type) throws -> UInt8 { try decodeInteger(type) }
+    mutating func decode(_ type: UInt16.Type) throws -> UInt16 { try decodeInteger(type) }
+    mutating func decode(_ type: UInt32.Type) throws -> UInt32 { try decodeInteger(type) }
+    mutating func decode(_ type: UInt64.Type) throws -> UInt64 { try decodeInteger(type) }
 
     mutating func decode<Value: Decodable>(_ type: Value.Type) throws -> Value {
         try ensureNotAtEnd()
         switch descriptor {
         case .byteString:
-            let byte = try storage.withReader(at: currentOffset) { try $0.readByte() }
+            var reader = storage.makeReader(at: currentOffset)
+            let byte = try reader.readByte()
             let result = try Value(
                 from: ETFByteElementDecoder(byte: byte, codingPath: codingPath)
             )
-            currentOffset += 1
+            currentOffset = reader.index
             currentIndex += 1
             return result
         case .terms:
             if type == JSONValue.self {
-                let (value, nextOffset) = try storage.withReader(at: currentOffset) { reader in
-                    let parsed = try reader.parseJSONValue(depth: 0)
-                    return (parsed, reader.index)
-                }
-                if let result = value as? Value {
-                    currentOffset = nextOffset
+                var reader = storage.makeReader(at: currentOffset)
+                let parsed = try reader.parseJSONValue(depth: 0)
+                if let result = parsed as? Value {
+                    currentOffset = reader.index
                     currentIndex += 1
+                    try finishIfAtEnd()
                     return result
                 }
             }
+            let childEnd = ETFEndOffsetBox()
             let decoder = ETFDecoderImplementation(
                 storage: storage,
                 offset: currentOffset,
-                codingPath: codingPath
+                codingPath: codingPath,
+                endOffsetBox: childEnd
             )
             let result = try Value(from: decoder)
-            currentOffset = try storage.withReader(at: currentOffset) { reader in
+            if childEnd.endOffset >= 0 {
+                currentOffset = childEnd.endOffset
+            } else {
+                var reader = storage.makeReader(at: currentOffset)
                 try reader.skipTerm(depth: 0)
-                return reader.index
+                currentOffset = reader.index
             }
             currentIndex += 1
+            try finishIfAtEnd()
             return result
         }
     }
@@ -542,17 +808,23 @@ private struct ETFUnkeyedDecodingContainer: UnkeyedDecodingContainer {
         guard case .terms = descriptor else {
             throw etfTypeMismatch([String: Any].self, codingPath: codingPath)
         }
+        let childEnd = ETFEndOffsetBox()
         let decoder = ETFDecoderImplementation(
             storage: storage,
             offset: currentOffset,
-            codingPath: codingPath
+            codingPath: codingPath,
+            endOffsetBox: childEnd
         )
         let result = try decoder.container(keyedBy: type)
-        currentOffset = try storage.withReader(at: currentOffset) { reader in
+        if childEnd.endOffset >= 0 {
+            currentOffset = childEnd.endOffset
+        } else {
+            var reader = storage.makeReader(at: currentOffset)
             try reader.skipTerm(depth: 0)
-            return reader.index
+            currentOffset = reader.index
         }
         currentIndex += 1
+        try finishIfAtEnd()
         return result
     }
 
@@ -561,17 +833,23 @@ private struct ETFUnkeyedDecodingContainer: UnkeyedDecodingContainer {
         guard case .terms = descriptor else {
             throw etfTypeMismatch([Any].self, codingPath: codingPath)
         }
+        let childEnd = ETFEndOffsetBox()
         let decoder = ETFDecoderImplementation(
             storage: storage,
             offset: currentOffset,
-            codingPath: codingPath
+            codingPath: codingPath,
+            endOffsetBox: childEnd
         )
         let result = try decoder.unkeyedContainer()
-        currentOffset = try storage.withReader(at: currentOffset) { reader in
+        if childEnd.endOffset >= 0 {
+            currentOffset = childEnd.endOffset
+        } else {
+            var reader = storage.makeReader(at: currentOffset)
             try reader.skipTerm(depth: 0)
-            return reader.index
+            currentOffset = reader.index
         }
         currentIndex += 1
+        try finishIfAtEnd()
         return result
     }
 
@@ -579,29 +857,48 @@ private struct ETFUnkeyedDecodingContainer: UnkeyedDecodingContainer {
         try ensureNotAtEnd()
         switch descriptor {
         case .byteString:
-            let byte = try storage.withReader(at: currentOffset) { try $0.readByte() }
-            currentOffset += 1
+            var reader = storage.makeReader(at: currentOffset)
+            let byte = try reader.readByte()
+            currentOffset = reader.index
             currentIndex += 1
             return ETFByteElementDecoder(byte: byte, codingPath: codingPath)
         case .terms:
             let decoder = ETFDecoderImplementation(
                 storage: storage,
                 offset: currentOffset,
-                codingPath: codingPath
+                codingPath: codingPath,
+                endOffsetBox: nil
             )
-            currentOffset = try storage.withReader(at: currentOffset) { reader in
-                try reader.skipTerm(depth: 0)
-                return reader.index
-            }
+            var reader = storage.makeReader(at: currentOffset)
+            try reader.skipTerm(depth: 0)
+            currentOffset = reader.index
             currentIndex += 1
+            try finishIfAtEnd()
             return decoder
         }
     }
 
-    private mutating func decodePrimitive<Value: Decodable>(
-        _ type: Value.Type
-    ) throws -> Value {
-        try decode(type)
+    private mutating func decodeInteger<Value: FixedWidthInteger>(_ type: Value.Type) throws -> Value {
+        let number = try decode(Double.self)
+        guard number.isFinite,
+              number.rounded(.towardZero) == number,
+              let result = Value(exactly: number)
+        else { throw etfTypeMismatch(type, codingPath: codingPath) }
+        return result
+    }
+
+    @inline(__always)
+    private mutating func finishIfAtEnd() throws {
+        guard currentIndex == descriptor.count else { return }
+        if descriptor.hasListTail {
+            var reader = storage.makeReader(at: currentOffset)
+            guard try reader.readByte() == 106 else { // NIL_EXT tail
+                throw GatewaySessionError.malformedPayload
+            }
+            endOffsetBox?.endOffset = reader.index
+        } else {
+            endOffsetBox?.endOffset = currentOffset
+        }
     }
 
     private func ensureNotAtEnd() throws {
@@ -618,36 +915,42 @@ private struct ETFSingleValueDecodingContainer: SingleValueDecodingContainer {
     let storage: ETFBackingData
     let offset: Int
     let codingPath: [any CodingKey]
+    let endOffsetBox: ETFEndOffsetBox?
 
     func decodeNil() -> Bool {
-        (try? storage.withReader(at: offset) { try $0.peekIsNil() }) ?? false
+        var reader = storage.makeReader(at: offset)
+        guard (try? reader.peekIsNil()) == true else { return false }
+        if endOffsetBox != nil, (try? reader.skipTerm(depth: 0)) != nil {
+            endOffsetBox?.endOffset = reader.index
+        }
+        return true
     }
 
     func decode(_ type: Bool.Type) throws -> Bool {
-        try storage.withReader(at: offset) { reader in
-            guard let result = try reader.tryReadBoolTerm() else {
-                throw etfTypeMismatch(type, codingPath: codingPath)
-            }
-            return result
+        var reader = storage.makeReader(at: offset)
+        guard let result = try reader.tryReadBoolTerm() else {
+            throw etfTypeMismatch(type, codingPath: codingPath)
         }
+        endOffsetBox?.endOffset = reader.index
+        return result
     }
 
     func decode(_ type: String.Type) throws -> String {
-        try storage.withReader(at: offset) { reader in
-            guard let result = try reader.tryReadStringOrBigIntTerm() else {
-                throw etfTypeMismatch(type, codingPath: codingPath)
-            }
-            return result
+        var reader = storage.makeReader(at: offset)
+        guard let result = try reader.tryReadStringOrBigIntTerm() else {
+            throw etfTypeMismatch(type, codingPath: codingPath)
         }
+        endOffsetBox?.endOffset = reader.index
+        return result
     }
 
     func decode(_ type: Double.Type) throws -> Double {
-        try storage.withReader(at: offset) { reader in
-            guard let result = try reader.tryReadNumberTerm() else {
-                throw etfTypeMismatch(type, codingPath: codingPath)
-            }
-            return result
+        var reader = storage.makeReader(at: offset)
+        guard let result = try reader.tryReadNumberTerm() else {
+            throw etfTypeMismatch(type, codingPath: codingPath)
         }
+        endOffsetBox?.endOffset = reader.index
+        return result
     }
 
     func decode(_ type: Float.Type) throws -> Float {
@@ -671,16 +974,19 @@ private struct ETFSingleValueDecodingContainer: SingleValueDecodingContainer {
 
     func decode<Value: Decodable>(_ type: Value.Type) throws -> Value {
         if type == JSONValue.self {
-            let value = try storage.withReader(at: offset) { reader in
-                try reader.parseJSONValue(depth: 0)
+            var reader = storage.makeReader(at: offset)
+            let value = try reader.parseJSONValue(depth: 0)
+            if let result = value as? Value {
+                endOffsetBox?.endOffset = reader.index
+                return result
             }
-            if let result = value as? Value { return result }
         }
         return try Value(
             from: ETFDecoderImplementation(
                 storage: storage,
                 offset: offset,
-                codingPath: codingPath
+                codingPath: codingPath,
+                endOffsetBox: endOffsetBox
             )
         )
     }
@@ -750,6 +1056,16 @@ private struct ETFByteReader {
 
     var isAtEnd: Bool { index == bytes.count }
     var remainingBytes: Int { bytes.count - index }
+
+    @inline(__always)
+    func matchesASCII(_ literal: StaticString, at offset: Int, length: Int) -> Bool {
+        guard length == literal.utf8CodeUnitCount,
+              offset >= 0,
+              offset + length <= bytes.count,
+              let base = bytes.baseAddress
+        else { return false }
+        return memcmp(base.advanced(by: offset), literal.utf8Start, length) == 0
+    }
 
     mutating func skipTerm(depth: Int) throws {
         guard depth <= 96 else { throw GatewaySessionError.malformedPayload }
@@ -823,38 +1139,116 @@ private struct ETFByteReader {
         }
     }
 
+    /// Reads an ETF map key without allocating a `String` for common binary/atom
+    /// keys. Returns `length == -1` (with `start` pointing to the key's ETF tag)
+    /// when `decodeKeyString(entry:)` fallback is required.
+    mutating func readMapKeySpan(depth: Int) throws -> (start: Int, length: Int) {
+        guard depth <= 96 else { throw GatewaySessionError.malformedPayload }
+        let tagOffset = index
+        let tag = try readByte()
+        switch tag {
+        case 109: // BINARY_EXT
+            let count = try checkedCount(readUInt32())
+            let start = index
+            try advance(by: count)
+            return (start, count)
+        case 100, 118: // ATOM_EXT / ATOM_UTF8_EXT
+            let count = Int(try readUInt16())
+            let start = index
+            try advance(by: count)
+            if matchesASCII("nil", at: start, length: count)
+                || matchesASCII("undefined", at: start, length: count)
+            {
+                return (tagOffset, -1)
+            }
+            return (start, count)
+        case 115, 119: // SMALL_ATOM_EXT / SMALL_ATOM_UTF8_EXT
+            let count = Int(try readByte())
+            let start = index
+            try advance(by: count)
+            if matchesASCII("nil", at: start, length: count)
+                || matchesASCII("undefined", at: start, length: count)
+            {
+                return (tagOffset, -1)
+            }
+            return (start, count)
+        case 107: // STRING_EXT
+            let count = Int(try readUInt16())
+            let start = index
+            try advance(by: count)
+            return (start, count)
+        case 70:
+            let value = Double(bitPattern: try readUInt64())
+            guard value.isFinite else { throw GatewaySessionError.malformedPayload }
+            return (tagOffset, -1)
+        case 97:
+            try advance(by: 1)
+            return (tagOffset, -1)
+        case 98:
+            try advance(by: 4)
+            return (tagOffset, -1)
+        case 99:
+            let string = try readString(count: 31).prefix { $0 != "\0" }
+            guard Double(String(string))?.isFinite == true else {
+                throw GatewaySessionError.malformedPayload
+            }
+            return (tagOffset, -1)
+        case 110:
+            _ = try readBigIntComponents(count: Int(readByte()))
+            return (tagOffset, -1)
+        case 111:
+            _ = try readBigIntComponents(count: checkedCount(readUInt32()))
+            return (tagOffset, -1)
+        default:
+            throw GatewaySessionError.malformedPayload
+        }
+    }
+
+    func decodeKeyString(entry: ETFMapEntry) throws -> String {
+        if entry.keyLength >= 0 {
+            var copy = ETFByteReader(bytes: bytes, index: entry.keyStart)
+            return try copy.readString(count: entry.keyLength)
+        }
+        var copy = ETFByteReader(bytes: bytes, index: entry.keyStart)
+        return try copy.readMapKey(depth: 1)
+    }
+
     mutating func peekIsNil() throws -> Bool {
         let saved = index
         defer { index = saved }
         let tag = try readByte()
+        let count: Int
         switch tag {
         case 100, 118:
-            let atom = try readString(count: Int(readUInt16()))
-            return atom == "nil" || atom == "null" || atom == "undefined"
+            count = Int(try readUInt16())
         case 115, 119:
-            let atom = try readString(count: Int(readByte()))
-            return atom == "nil" || atom == "null" || atom == "undefined"
+            count = Int(try readByte())
         default:
             return false
         }
+        let start = index
+        try advance(by: count)
+        return matchesASCII("nil", at: start, length: count)
+            || matchesASCII("null", at: start, length: count)
+            || matchesASCII("undefined", at: start, length: count)
     }
 
     mutating func tryReadBoolTerm() throws -> Bool? {
         let tag = try readByte()
-        let atom: String
+        let count: Int
         switch tag {
         case 100, 118:
-            atom = try readString(count: Int(readUInt16()))
+            count = Int(try readUInt16())
         case 115, 119:
-            atom = try readString(count: Int(readByte()))
+            count = Int(try readByte())
         default:
             return nil
         }
-        switch atom {
-        case "true": return true
-        case "false": return false
-        default: return nil
-        }
+        let start = index
+        try advance(by: count)
+        if matchesASCII("true", at: start, length: count) { return true }
+        if matchesASCII("false", at: start, length: count) { return false }
+        return nil
     }
 
     mutating func readStringTerm() throws -> String {
@@ -870,11 +1264,21 @@ private struct ETFByteReader {
         case 109: // BINARY_EXT
             return try readString(count: checkedCount(readUInt32()))
         case 100, 118: // ATOM_EXT / ATOM_UTF8_EXT
-            let atom = try readString(count: Int(readUInt16()))
-            return Self.nonKeywordAtomString(atom)
+            let count = Int(try readUInt16())
+            let start = index
+            guard !isKeywordAtom(at: start, length: count) else {
+                try advance(by: count)
+                return nil
+            }
+            return try readString(count: count)
         case 115, 119: // SMALL_ATOM_EXT / SMALL_ATOM_UTF8_EXT
-            let atom = try readString(count: Int(readByte()))
-            return Self.nonKeywordAtomString(atom)
+            let count = Int(try readByte())
+            let start = index
+            guard !isKeywordAtom(at: start, length: count) else {
+                try advance(by: count)
+                return nil
+            }
+            return try readString(count: count)
         case 110: // SMALL_BIG_EXT
             let (sign, magnitude) = try readBigIntComponents(count: Int(readByte()))
             let maxExact: UInt64 = (1 << 53) - 1
@@ -887,6 +1291,23 @@ private struct ETFByteReader {
             return sign == 1 && magnitude != 0 ? "-\(magnitude)" : String(magnitude)
         default:
             return nil
+        }
+    }
+
+    @inline(__always)
+    private func isKeywordAtom(at start: Int, length: Int) -> Bool {
+        switch length {
+        case 3:
+            matchesASCII("nil", at: start, length: 3)
+        case 4:
+            matchesASCII("true", at: start, length: 4)
+                || matchesASCII("null", at: start, length: 4)
+        case 5:
+            matchesASCII("false", at: start, length: 5)
+        case 9:
+            matchesASCII("undefined", at: start, length: 9)
+        default:
+            false
         }
     }
 
@@ -1068,13 +1489,6 @@ private struct ETFByteReader {
         return (sign, magnitude)
     }
 
-    private static func nonKeywordAtomString(_ atom: String) -> String? {
-        switch atom {
-        case "true", "false", "nil", "null", "undefined": nil
-        default: atom
-        }
-    }
-
     private static func mapKeyAtomString(_ atom: String) -> String {
         switch atom {
         case "nil", "null", "undefined": "null"
@@ -1091,6 +1505,7 @@ private struct ETFByteReader {
         }
     }
 
+    @inline(__always)
     mutating func readByte() throws -> UInt8 {
         guard index < bytes.count, let baseAddress = bytes.baseAddress else {
             throw GatewaySessionError.malformedPayload
@@ -1100,6 +1515,7 @@ private struct ETFByteReader {
         return value
     }
 
+    @inline(__always)
     mutating func readUInt16() throws -> UInt16 {
         guard bytes.count >= 2, index <= bytes.count - 2, let baseAddress = bytes.baseAddress else {
             throw GatewaySessionError.malformedPayload
@@ -1109,6 +1525,7 @@ private struct ETFByteReader {
         return (UInt16(pointer.pointee) << 8) | UInt16(pointer.advanced(by: 1).pointee)
     }
 
+    @inline(__always)
     mutating func readUInt32() throws -> UInt32 {
         guard bytes.count >= 4, index <= bytes.count - 4, let baseAddress = bytes.baseAddress else {
             throw GatewaySessionError.malformedPayload
@@ -1121,6 +1538,7 @@ private struct ETFByteReader {
             | UInt32(pointer.advanced(by: 3).pointee)
     }
 
+    @inline(__always)
     mutating func readUInt64() throws -> UInt64 {
         guard bytes.count >= 8, index <= bytes.count - 8, let baseAddress = bytes.baseAddress else {
             throw GatewaySessionError.malformedPayload
@@ -1134,6 +1552,7 @@ private struct ETFByteReader {
         return result
     }
 
+    @inline(__always)
     mutating func advance(by count: Int) throws {
         guard count >= 0, count <= bytes.count - index else {
             throw GatewaySessionError.malformedPayload

@@ -243,6 +243,7 @@ public protocol ChatProvider: Sendable {
     func refreshAttachmentURL(_ url: URL) async throws -> URL?
     func forward(_ draft: ForwardMessageDraft) async throws -> Message
     func supports(_ capability: ChatCapability) async -> Bool
+    func supportedCapabilities() async -> Set<ChatCapability>
     func applicationCommandCatalog(for target: ApplicationCommandIndexTarget) async throws
         -> ApplicationCommandCatalog
     func requestApplicationCommandAutocomplete(_ request: ApplicationCommandAutocompleteRequest)
@@ -912,6 +913,14 @@ public extension ChatProvider {
 
     func supports(_ capability: ChatCapability) async -> Bool {
         false
+    }
+
+    func supportedCapabilities() async -> Set<ChatCapability> {
+        var values: Set<ChatCapability> = []
+        for capability in ChatCapability.allCases where await supports(capability) {
+            values.insert(capability)
+        }
+        return values
     }
 
     func applicationCommandCatalog(for target: ApplicationCommandIndexTarget) async throws

@@ -342,7 +342,7 @@ extension DiscordRESTProvider {
         cachedRelationships.map { userID, record in
             Relationship(
                 id: userID, type: record.type,
-                user: cachedGatewayUsersByID[userID.description].flatMap { try? $0.domain() },
+                user: cachedGatewayDomainUsersByID[userID.description],
                 nickname: record.nickname, since: record.since, note: record.note,
                 isSpamRequest: record.isSpamRequest, isUserIgnored: record.isUserIgnored
             )

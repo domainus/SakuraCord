@@ -203,3 +203,33 @@ struct PadGridRow<Content: View>: View {
         if PadLayout.isPhoneSized { content } else { GridRow { content } }
     }
 }
+
+/// Keeps the detail column at the window's width on narrow screens while
+/// UISplitViewController animates the sidebar open or closed (which otherwise
+/// briefly proposes 0 or 2x width and makes messages jump/rewrap), while still
+/// accepting UISplitViewController's own proposed size so rotation never shifts.
+struct PadDetailColumnLayout: Layout {
+    let narrowWidth: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let width: CGFloat = if let w = proposal.width, w.isFinite {
+            w
+        } else {
+            narrowWidth ?? subviews.first?.sizeThatFits(proposal).width ?? 0
+        }
+        let height: CGFloat = if let h = proposal.height, h.isFinite {
+            h
+        } else {
+            subviews.first?.sizeThatFits(ProposedViewSize(width: narrowWidth ?? width, height: nil)).height ?? 0
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let width = narrowWidth ?? bounds.width
+        let childProposal = ProposedViewSize(width: width, height: bounds.height)
+        for subview in subviews {
+            subview.place(at: bounds.origin, anchor: .topLeading, proposal: childProposal)
+        }
+    }
+}

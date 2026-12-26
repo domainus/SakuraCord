@@ -81,10 +81,8 @@ extension DiscordRESTProvider {
     func currentKnownUsers() -> [User] {
         cachedGatewayUserOrder.compactMap { rawUserID -> User? in
             let userID = UserID(rawUserID)
-            guard let user = cachedGatewayUsersByID[rawUserID]
-                .flatMap({ try? $0.domain() }) ?? userID.flatMap({
-                    cachedForwardSearchUsersByID[$0]
-                }),
+            guard let user = cachedGatewayDomainUsersByID[rawUserID]
+                ?? userID.flatMap({ cachedForwardSearchUsersByID[$0] }),
                   !cachedBlockedOrIgnoredUserIDs.contains(user.id)
             else { return nil }
             return user
@@ -106,14 +104,14 @@ extension DiscordRESTProvider {
         // Keeping this distinct from currentKnownUsers() prevents a relaunch
         // with ForwardSearchPeople data from changing quick-switcher results.
         return orderedUserIDs.compactMap { userID in
-            cachedGatewayUsersByID[userID.description]
-                .flatMap { try? $0.domain() } ?? cachedForwardSearchUsersByID[userID]
+            cachedGatewayDomainUsersByID[userID.description]
+                ?? cachedForwardSearchUsersByID[userID]
         }
     }
 
     func currentMessageSearchUsers() -> [User] {
         messageSearchUserOrder.compactMap { userID in
-            cachedGatewayUsersByID[userID.description].flatMap { try? $0.domain() }
+            cachedGatewayDomainUsersByID[userID.description]
         }
     }
 
@@ -125,7 +123,7 @@ extension DiscordRESTProvider {
         messageSearchEligible: Bool? = nil
     ) -> Bool {
         let userID = UserID(user.id)
-        let previousGatewayUser = cachedGatewayUsersByID[user.id].flatMap { try? $0.domain() }
+        let previousGatewayUser = cachedGatewayDomainUsersByID[user.id]
         let previous = previousGatewayUser ?? userID.flatMap { cachedForwardSearchUsersByID[$0] }
         let insertedIntoKnownUserStore = includeInKnownUserStore
             && cachedGatewayUserIDs.insert(user.id).inserted
@@ -133,7 +131,9 @@ extension DiscordRESTProvider {
             cachedGatewayUserOrder.append(user.id)
         }
         cachedGatewayUsersByID[user.id] = user
-        if previousGatewayUser != (try? user.domain()) {
+        let domainUser = try? user.domain()
+        cachedGatewayDomainUsersByID[user.id] = domainUser
+        if previousGatewayUser != domainUser {
             cachedUserRevisions[user.id, default: 0] &+= 1
             if let userID, cachedRelationships[userID] != nil { scheduleRelationshipUserPublication() }
         }
@@ -151,7 +151,7 @@ extension DiscordRESTProvider {
             messageSearchUserOrder.append(userID)
         }
         return becameMessageSearchEligible || becameForwardSearchEligible || insertedIntoKnownUserStore
-            || previous != (try? user.domain())
+            || previous != domainUser
     }
 
     @discardableResult

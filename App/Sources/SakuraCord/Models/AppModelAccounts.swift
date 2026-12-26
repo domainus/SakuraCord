@@ -244,6 +244,16 @@ extension AppModel {
         eventTask previousEventTask: Task<Void, Never>?,
         transitionGeneration: UInt64
     ) async -> Bool {
+        if previousEventTask == nil,
+           snapshot == nil,
+           activeVoiceChannel == nil,
+           voiceSession == nil,
+           accountChildTasks.isEmpty,
+           !isAuthenticated,
+           previousAccount.provider is SignedOutChatProvider
+        {
+            return accountSessionGeneration == transitionGeneration
+        }
         await AppPerformanceSignposts.measure("PreviousSessionShutdown") {
             await leaveVoice(account: previousAccount)
             guard accountSessionGeneration == transitionGeneration else { return }

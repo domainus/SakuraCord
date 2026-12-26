@@ -180,3 +180,116 @@ import Testing
     #expect(text.contains("\"guild_count\":1"))
     #expect(!text.contains("secret-session"))
 }
+
+@Test func `direct ETF decoder handles nested arrays, large maps, and nil fields in single pass`() throws {
+    struct NestedItem: Decodable, Equatable {
+        let id: String
+        let tags: [String]
+        let flag: Bool
+        let note: String?
+    }
+    struct Payload: Decodable {
+        let items: [NestedItem]
+        let bigMap: [String: Int]
+    }
+    let bigEntries = Dictionary(uniqueKeysWithValues: (0 ..< 60).map { ("key_\($0)", JSONValue.number(Double($0))) })
+    let body: JSONValue = .object([
+        "items": .array([
+            .object([
+                "id": .string("1"),
+                "tags": .array([.string("a"), .string("b")]),
+                "flag": .bool(true),
+                "note": .null,
+                "ignored_blob": .array([.object(["k": .string("v")]), .number(42)]),
+            ]),
+            .object([
+                "id": .string("2"),
+                "tags": .array([]),
+                "flag": .bool(false),
+                "note": .string("hello"),
+            ]),
+        ]),
+        "bigMap": .object(bigEntries),
+    ])
+    let encoded = try ETFGatewayCodec().encode(GatewayEnvelope(op: 0, data: body, sequence: 1, eventName: "TEST"))
+    let scanned = try ETFDirectDecoder.scanEnvelope(encoded)
+    let slice = ETFDispatchSlice(data: encoded, termOffset: try #require(scanned.dataOffset))
+    let decoded = try ETFDirectDecoder.decode(Payload.self, from: slice)
+    #expect(decoded.items == [
+        NestedItem(id: "1", tags: ["a", "b"], flag: true, note: nil),
+        NestedItem(id: "2", tags: [], flag: false, note: "hello"),
+    ])
+    #expect(decoded.bigMap.count == 60)
+    #expect(decoded.bigMap["key_0"] == 0)
+    #expect(decoded.bigMap["key_59"] == 59)
+}
+
+@Test func `gateway fast cache preserves current members, relationships, and deduplicated guild catalog`() throws {
+    let tempDir = FileManager.default.temporaryDirectory.appending(path: "gateway-fast-cache-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let guildID = GuildID(rawValue: 100)
+    let user = User(id: UserID(rawValue: 1), username: "me", displayName: "Me", avatarURL: nil)
+    let friend = User(id: UserID(rawValue: 2), username: "friend", displayName: "Friend", avatarURL: nil)
+    let role = GuildRole(id: RoleID(rawValue: 55), name: "Admin", position: 10)
+    let member = Member(
+        user: user,
+        roleName: role.name,
+        status: .online,
+        roleID: role.id,
+        rolePosition: role.position,
+        isRoleCategory: true,
+        roleIDs: [role.id],
+        roles: [role]
+    )
+    let relationship = Relationship(
+        id: friend.id,
+        type: .friend,
+        user: friend,
+        nickname: "Bestie",
+        since: nil,
+        note: nil,
+        isSpamRequest: false,
+        isUserIgnored: false
+    )
+    let guild = Guild(id: guildID, name: "Test Guild", iconURL: nil)
+    let resume = DiscordGatewayFastCache.ResumeState(
+        sessionID: "sess-1",
+        resumeGatewayURL: "wss://resume.discord.gg",
+        sequence: 99,
+        savedAt: .now,
+        currentUser: user,
+        guilds: [guild],
+        guildRailItems: [.guild(guildID)],
+        gatewayGuildIDs: [guildID],
+        privateChannels: [],
+        channelsByGuildID: [:],
+        fallbackChannelDTOsByGuildID: [:],
+        fallbackRolesByGuildID: [:],
+        fallbackEmojisByGuildID: [:],
+        fallbackStickersByGuildID: [:],
+        currentMembersByGuildID: [guildID: member],
+        relationships: [relationship],
+        readStates: [],
+        notificationSettings: [],
+        usesNewNotifications: true
+    )
+    let snapshot = DiscordGatewayFastCache.GuildVersionSnapshot(
+        version: "v7",
+        guild: guild,
+        channels: [],
+        roles: [],
+        emojis: [],
+        stickers: []
+    )
+    let cache = DiscordGatewayFastCache(resumeState: resume, guildVersions: [guildID: snapshot])
+    cache.save(for: "acct-test", cacheRoot: tempDir)
+
+    let loaded = try #require(DiscordGatewayFastCache.load(for: "acct-test", cacheRoot: tempDir))
+    let loadedResume = try #require(loaded.resumeState)
+    #expect(loadedResume.currentMembersByGuildID[guildID]?.roles.map(\.id) == [role.id])
+    #expect(loadedResume.relationships.count == 1)
+    #expect(loadedResume.relationships.first?.nickname == "Bestie")
+    #expect(loadedResume.relationships.first?.user?.username == "friend")
+    #expect(loaded.guildVersions[guildID]?.version == "v7")
+}

@@ -87,6 +87,16 @@ extension DiscordRESTProvider {
                     for (guildID, stickers) in cachedStickersByGuild {
                         continuation?.yield(.stickersChanged(guildID: guildID, stickers: stickers))
                     }
+                    if let currentUserID = currentUser?.id {
+                        let currentUserRolesByGuild = cachedMembers.compactMapValues { members in
+                            members.first { $0.id == currentUserID }?.roles.map(\.id)
+                        }
+                        continuation?.yield(.currentUserRolesSnapshot(currentUserRolesByGuild))
+                    }
+                    let relationships = publishedRelationships()
+                    if !relationships.isEmpty {
+                        continuation?.yield(.relationshipsChanged(relationships))
+                    }
                     delivery?.endBatch()
                     finishInitialGatewaySnapshot(resumed)
                 }
@@ -178,6 +188,7 @@ extension DiscordRESTProvider {
         cachedPrivateMembersByID = [:]
         cachedPrivateRecipientIDsByChannelID = [:]
         cachedGatewayUsersByID = [:]
+        cachedGatewayDomainUsersByID = [:]
         cachedGatewayUserOrder = []
         cachedGatewayUserIDs = []
         messageSearchUserIDs = []

@@ -281,7 +281,10 @@ extension DiscordRESTProvider {
             nil
         }
         if let usableResume {
-            hydrateFromPersistedResumeState(usableResume)
+            hydrateFromPersistedResumeState(
+                usableResume,
+                guildVersions: fastCache?.guildVersions ?? [:]
+            )
         } else {
             persistedResumeBootstrapSnapshot = nil
         }
@@ -626,7 +629,8 @@ extension DiscordRESTProvider {
     }
 
     func hydrateFromPersistedResumeState(
-        _ resume: DiscordGatewayFastCache.ResumeState
+        _ resume: DiscordGatewayFastCache.ResumeState,
+        guildVersions: [GuildID: DiscordGatewayFastCache.GuildVersionSnapshot]
     ) {
         currentUser = resume.currentUser
         gatewayGuildIDs = resume.gatewayGuildIDs
@@ -636,18 +640,66 @@ extension DiscordRESTProvider {
         for (guildID, channels) in resume.channelsByGuildID {
             cachedChannels[guildID] = channels
         }
-        for (guildID, records) in resume.channelDTOsByGuildID {
-            let dtos = records.map { $0.dto() }
-            cachedGuildChannelDTOs[guildID] = ChannelDTOStore(
-                dtos.map { ($0.id, $0) },
-                uniquingKeysWith: { _, newer in newer }
+        cachedGuildChannelDTOs = [:]
+        cachedGuildRoles = [:]
+        cachedGatewayEmojisByGuildID = [:]
+        cachedStickersByGuild = [:]
+        let catalogGuildIDs = Set(guildVersions.keys)
+            .union(resume.fallbackChannelDTOsByGuildID.keys)
+            .union(resume.fallbackRolesByGuildID.keys)
+            .union(resume.fallbackEmojisByGuildID.keys)
+            .union(resume.fallbackStickersByGuildID.keys)
+        for guildID in catalogGuildIDs {
+            if let snapshot = guildVersions[guildID] {
+                let dtos = snapshot.channels.map { $0.dto() }
+                cachedGuildChannelDTOs[guildID] = ChannelDTOStore(
+                    dtos.map { ($0.id, $0) },
+                    uniquingKeysWith: { _, newer in newer }
+                )
+                cachedGuildRoles[guildID] = snapshot.roles.map { $0.dto() }
+                cachedGatewayEmojisByGuildID[guildID] = snapshot.emojis
+                cachedStickersByGuild[guildID] = snapshot.stickers
+            } else {
+                if let records = resume.fallbackChannelDTOsByGuildID[guildID] {
+                    let dtos = records.map { $0.dto() }
+                    cachedGuildChannelDTOs[guildID] = ChannelDTOStore(
+                        dtos.map { ($0.id, $0) },
+                        uniquingKeysWith: { _, newer in newer }
+                    )
+                }
+                if let records = resume.fallbackRolesByGuildID[guildID] {
+                    cachedGuildRoles[guildID] = records.map { $0.dto() }
+                }
+                if let emojis = resume.fallbackEmojisByGuildID[guildID] {
+                    cachedGatewayEmojisByGuildID[guildID] = emojis
+                }
+                if let stickers = resume.fallbackStickersByGuildID[guildID] {
+                    cachedStickersByGuild[guildID] = stickers
+                }
+            }
+        }
+        cachedMembers = resume.currentMembersByGuildID.mapValues { [$0] }
+        var restoredRecords: [UserID: RelationshipRecord] = [:]
+        restoredRecords.reserveCapacity(resume.relationships.count)
+        for relationship in resume.relationships {
+            restoredRecords[relationship.id] = RelationshipRecord(
+                type: relationship.type,
+                nickname: relationship.nickname,
+                since: relationship.since,
+                note: relationship.note,
+                isSpamRequest: relationship.isSpamRequest,
+                isUserIgnored: relationship.isUserIgnored
             )
+            if let user = relationship.user {
+                cachedGatewayDomainUsersByID[user.id.description] = user
+            }
         }
-        for (guildID, records) in resume.rolesByGuildID {
-            cachedGuildRoles[guildID] = records.map { $0.dto() }
-        }
-        cachedGatewayEmojisByGuildID = resume.emojisByGuildID
-        cachedStickersByGuild = resume.stickersByGuildID
+        cachedBlockedOrIgnoredUserIDs = Set(
+            restoredRecords.lazy
+                .filter { $0.value.type == .blocked || $0.value.isUserIgnored }
+                .map(\.key)
+        )
+        adoptReadyRelationships(restoredRecords)
         cachedGuildNotificationSettings = Dictionary(
             resume.notificationSettings.map { ($0.guildID, $0) },
             uniquingKeysWith: { _, newer in newer }
@@ -682,6 +734,7 @@ extension DiscordRESTProvider {
               let accountID
         else { return }
         let sessionSnapshot = await gatewaySession?.snapshot()
+        let versionedGuildIDs = Set(cachedGuildVersionCatalog.keys)
         let resumeState: DiscordGatewayFastCache.ResumeState? = if let sessionSnapshot,
             sessionSnapshot.state == .ready,
             let sessionID = sessionSnapshot.sessionID,
@@ -702,14 +755,24 @@ extension DiscordRESTProvider {
                 channelsByGuildID: cachedChannels.reduce(into: [:]) { result, entry in
                     if let guildID = entry.key { result[guildID] = entry.value }
                 },
-                channelDTOsByGuildID: cachedGuildChannelDTOs.mapValues { store in
-                    store.values.map(CachedChannelDTORecord.init)
+                fallbackChannelDTOsByGuildID: cachedGuildChannelDTOs.reduce(into: [:]) { result, entry in
+                    guard !versionedGuildIDs.contains(entry.key) else { return }
+                    result[entry.key] = entry.value.values.map(CachedChannelDTORecord.init)
                 },
-                rolesByGuildID: cachedGuildRoles.mapValues { roles in
-                    roles.map(CachedGuildRoleDTORecord.init)
+                fallbackRolesByGuildID: cachedGuildRoles.reduce(into: [:]) { result, entry in
+                    guard !versionedGuildIDs.contains(entry.key) else { return }
+                    result[entry.key] = entry.value.map(CachedGuildRoleDTORecord.init)
                 },
-                emojisByGuildID: cachedGatewayEmojisByGuildID,
-                stickersByGuildID: cachedStickersByGuild,
+                fallbackEmojisByGuildID: cachedGatewayEmojisByGuildID.filter {
+                    !versionedGuildIDs.contains($0.key)
+                },
+                fallbackStickersByGuildID: cachedStickersByGuild.filter {
+                    !versionedGuildIDs.contains($0.key)
+                },
+                currentMembersByGuildID: cachedMembers.compactMapValues { members in
+                    members.first { $0.id == currentUser.id }
+                },
+                relationships: publishedRelationships(),
                 readStates: lastReadStatesSnapshot,
                 notificationSettings: cachedGuildNotificationSettings.values.sorted {
                     ($0.guildID?.rawValue ?? 0) < ($1.guildID?.rawValue ?? 0)

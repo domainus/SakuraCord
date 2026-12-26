@@ -10,6 +10,10 @@ public extension DiscordRESTProvider {
         }
     }
 
+    func supportedCapabilities() async -> Set<ChatCapability> {
+        Set(ChatCapability.allCases)
+    }
+
     func send(_ draft: SendMessageDraft) async throws -> Message {
         try await send(draft, progress: { _ in })
     }
