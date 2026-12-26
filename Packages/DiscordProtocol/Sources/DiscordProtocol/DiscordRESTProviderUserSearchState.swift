@@ -192,11 +192,31 @@ extension DiscordRESTProvider {
             scheduleForwardSearchPeopleCachePersistence()
         }
         if changed || persistentChanged {
-            continuation?.yield(.knownUsersChanged(currentKnownUsers()))
-            continuation?.yield(
-                .quickSwitcherUserIDsChanged(currentQuickSwitcherUsers().map(\.id))
-            )
-            continuation?.yield(.messageSearchUsersChanged(currentMessageSearchUsers()))
+            scheduleSearchUserPublication()
         }
+    }
+
+    /// Coalesces full-account search-user list publications across rapid
+    /// channel switches so cold history loads do not stall the MainActor.
+    private func scheduleSearchUserPublication() {
+        searchUserPublicationTask?.cancel()
+        searchUserPublicationTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(120))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            await self?.flushSearchUserPublication()
+        }
+    }
+
+    private func flushSearchUserPublication() {
+        searchUserPublicationTask = nil
+        continuation?.yield(.knownUsersChanged(currentKnownUsers()))
+        continuation?.yield(
+            .quickSwitcherUserIDsChanged(currentQuickSwitcherUsers().map(\.id))
+        )
+        continuation?.yield(.messageSearchUsersChanged(currentMessageSearchUsers()))
     }
 }

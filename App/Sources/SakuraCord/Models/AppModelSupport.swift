@@ -1023,8 +1023,8 @@ nonisolated enum LocalHistoryMemberResolution {
 }
 
 nonisolated enum ChannelMessageCachePolicy {
-    static let maximumChannelCount = 32
-    static let maximumPreparedChannelCount = 8
+    static let maximumChannelCount = 48
+    static let maximumPreparedChannelCount = 16
     static let maximumMessageCountPerChannel = 250
 
     static func retainedMessages(from messages: [Message]) -> [Message] {

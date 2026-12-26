@@ -781,6 +781,12 @@ final class AppModel {
     @ObservationIgnored var database: SakuraCordDatabase?
     @ObservationIgnored var launchCache: AccountLaunchCache?
     @ObservationIgnored var isPresentingCachedLaunchSnapshot = false
+    @ObservationIgnored var diskCachedChannelIDs: Set<ChannelID> = []
+    @ObservationIgnored var diskWarmMessageCache: [ChannelID: CachedChannelMessages] = [:]
+    @ObservationIgnored var diskWarmMessageCacheOrder: [ChannelID] = []
+    @ObservationIgnored var lastDiskSavedSignatureByChannelID: [ChannelID: DiskSavedChannelSignature] = [:]
+    @ObservationIgnored var forumPageCache: [ChannelID: CachedForumPosts] = [:]
+    @ObservationIgnored var forumPageCacheOrder: [ChannelID] = []
     @ObservationIgnored var accountSessionGeneration: UInt64 = 0
     @ObservationIgnored var installedAccountSessionRevision: UInt64 = 0
     @ObservationIgnored let accountTransitionCoordinator = AccountTransitionCoordinator()

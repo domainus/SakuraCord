@@ -292,6 +292,12 @@ extension AppModel {
 
     func resetAccountPresentationState() {
         isPresentingCachedLaunchSnapshot = false
+        diskCachedChannelIDs = []
+        diskWarmMessageCache = [:]
+        diskWarmMessageCacheOrder = []
+        lastDiskSavedSignatureByChannelID = [:]
+        forumPageCache = [:]
+        forumPageCacheOrder = []
         resetVoiceMessages()
         unreadPresentationRefreshTask?.cancel()
         unreadPresentationRefreshTask = nil

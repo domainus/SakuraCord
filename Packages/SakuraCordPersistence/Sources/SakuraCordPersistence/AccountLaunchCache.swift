@@ -94,13 +94,37 @@ public struct CachedChannelMessages: Codable, Sendable {
     }
 }
 
+/// Cached active-post first page for a single forum channel.
+public struct CachedForumPosts: Codable, Sendable {
+    public var channelID: ChannelID
+    public var posts: [ForumPost]
+    public var nextOffset: Int?
+    public var hasMore: Bool
+    public var updatedAt: Date
+
+    public init(
+        channelID: ChannelID,
+        posts: [ForumPost],
+        nextOffset: Int?,
+        hasMore: Bool,
+        updatedAt: Date = .now
+    ) {
+        self.channelID = channelID
+        self.posts = posts
+        self.nextOffset = nextOffset
+        self.hasMore = hasMore
+        self.updatedAt = updatedAt
+    }
+}
+
 /// Account-scoped disposable launch and channel-history cache stored under
 /// `Caches/dev.sakuracord.SakuraCord/LaunchCache/`. Uses SQLite WAL mode with
 /// LZ4-compressed payloads so cold launches and channel switches render in
 /// milliseconds before network reconciliation finishes.
 public actor AccountLaunchCache {
-    public static let maximumCachedChannels = 64
-    public static let maximumMessagesPerChannel = 40
+    public static let maximumCachedChannels = 250
+    public static let maximumMessagesPerChannel = 50
+    public static let maximumCachedForums = 64
 
     private let pool: DatabaseQueue
 
@@ -157,6 +181,13 @@ public actor AccountLaunchCache {
         }
     }
 
+    public func cachedChannelIDs() -> Set<ChannelID> {
+        let rawIDs = (try? pool.read { db in
+            try String.fetchAll(db, sql: "SELECT channelID FROM cachedChannelMessages")
+        }) ?? []
+        return Set(rawIDs.compactMap(ChannelID.init))
+    }
+
     public func loadMessages(for channelID: ChannelID) -> CachedChannelMessages? {
         try? pool.read { db -> CachedChannelMessages? in
             guard let row = try ChannelMessagesRecord.fetchOne(db, key: channelID.description) else {
@@ -167,6 +198,83 @@ public actor AccountLaunchCache {
                 uncompressedSize: row.uncompressedSize
             )
             return try JSONDecoder().decode(CachedChannelMessages.self, from: raw)
+        }
+    }
+
+    public func loadMessagesBatch(for channelIDs: [ChannelID]) -> [ChannelID: CachedChannelMessages] {
+        guard !channelIDs.isEmpty else { return [:] }
+        let keys = channelIDs.map(\.description)
+        let rows = (try? pool.read { db in
+            try ChannelMessagesRecord.fetchAll(db, keys: keys)
+        }) ?? []
+        guard !rows.isEmpty else { return [:] }
+        let decoder = JSONDecoder()
+        var result: [ChannelID: CachedChannelMessages] = [:]
+        result.reserveCapacity(rows.count)
+        for row in rows {
+            guard let channelID = ChannelID(row.channelID),
+                  let raw = try? LaunchCacheCompression.decompress(
+                      row.payload,
+                      uncompressedSize: row.uncompressedSize
+                  ),
+                  let decoded = try? decoder.decode(CachedChannelMessages.self, from: raw)
+            else { continue }
+            result[channelID] = decoded
+        }
+        return result
+    }
+
+    public func loadForumPosts(for channelID: ChannelID) -> CachedForumPosts? {
+        try? pool.read { db -> CachedForumPosts? in
+            guard let row = try ForumPostsRecord.fetchOne(db, key: channelID.description) else {
+                return nil
+            }
+            let raw = try LaunchCacheCompression.decompress(
+                row.payload,
+                uncompressedSize: row.uncompressedSize
+            )
+            return try JSONDecoder().decode(CachedForumPosts.self, from: raw)
+        }
+    }
+
+    public func saveForumPosts(
+        _ posts: [ForumPost],
+        nextOffset: Int?,
+        hasMore: Bool,
+        for channelID: ChannelID
+    ) {
+        let entry = CachedForumPosts(
+            channelID: channelID,
+            posts: Array(posts.prefix(40)),
+            nextOffset: nextOffset,
+            hasMore: hasMore,
+            updatedAt: .now
+        )
+        do {
+            let encoded = try JSONEncoder().encode(entry)
+            let compressed = try LaunchCacheCompression.compress(encoded)
+            let record = ForumPostsRecord(
+                channelID: channelID.description,
+                payload: compressed,
+                uncompressedSize: encoded.count,
+                updatedAt: entry.updatedAt
+            )
+            try pool.write { db in
+                try record.save(db)
+                try db.execute(
+                    sql: """
+                    DELETE FROM cachedForumPosts
+                    WHERE channelID NOT IN (
+                        SELECT channelID FROM cachedForumPosts
+                        ORDER BY updatedAt DESC
+                        LIMIT ?
+                    )
+                    """,
+                    arguments: [Self.maximumCachedForums]
+                )
+            }
+        } catch {
+            // Disposable cache write failures must never disrupt live state.
         }
     }
 
@@ -218,6 +326,7 @@ public actor AccountLaunchCache {
         try? pool.write { db in
             try db.execute(sql: "DELETE FROM cachedWorkspaceSnapshot")
             try db.execute(sql: "DELETE FROM cachedChannelMessages")
+            try db.execute(sql: "DELETE FROM cachedForumPosts")
         }
     }
 
@@ -249,6 +358,14 @@ public actor AccountLaunchCache {
                 table.column("updatedAt", .datetime).notNull().indexed()
             }
         }
+        migrator.registerMigration("v2-forum-cache") { db in
+            try db.create(table: "cachedForumPosts") { table in
+                table.primaryKey("channelID", .text)
+                table.column("payload", .blob).notNull()
+                table.column("uncompressedSize", .integer).notNull()
+                table.column("updatedAt", .datetime).notNull().indexed()
+            }
+        }
         return migrator
     }
 }
@@ -263,6 +380,14 @@ private struct WorkspaceSnapshotRecord: Codable, FetchableRecord, PersistableRec
 
 private struct ChannelMessagesRecord: Codable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "cachedChannelMessages"
+    var channelID: String
+    var payload: Data
+    var uncompressedSize: Int
+    var updatedAt: Date
+}
+
+private struct ForumPostsRecord: Codable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "cachedForumPosts"
     var channelID: String
     var payload: Data
     var uncompressedSize: Int

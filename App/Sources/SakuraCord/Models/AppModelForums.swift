@@ -103,6 +103,22 @@ extension AppModel {
             forumTagMatch = saved?.tagMatch ?? defaults.tagMatch
         }
         guard selectedConversationAccess.isReadable else { return }
+        if let channelID = selectedChannelID,
+           trimmedForumSearchText.isEmpty,
+           forumSelectedTagIDs.isEmpty,
+           let cached = forumPageCache[channelID]
+        {
+            replaceForumCatalogue(with: cached.posts)
+            applyForumPresentation()
+            forumNextOffset = cached.nextOffset
+            hasMoreForumPosts = cached.hasMore
+            hasLoadedForumPosts = true
+            if isPresentingCachedLaunchSnapshot
+                || Date.now.timeIntervalSince(cached.updatedAt) <= 60
+            {
+                return
+            }
+        }
         restartForumLoad()
     }
 
@@ -284,6 +300,21 @@ extension AppModel {
                 !trimmedSearch.isEmpty
                     ? .search(trimmedSearch)
                     : .active
+            if reset, !isSearch, forumSelectedTagIDs.isEmpty, !hasLoadedForumPosts,
+               !isEphemeral, let launchCache = session.launchCache,
+               let cached = await launchCache.loadForumPosts(for: channelID),
+               !Task.isCancelled, isCurrentRequest()
+            {
+                storeForumPageCache(cached, for: channelID)
+                replaceForumCatalogue(with: cached.posts)
+                applyForumPresentation()
+                forumNextOffset = cached.nextOffset
+                hasMoreForumPosts = cached.hasMore
+                hasLoadedForumPosts = true
+                if isPresentingCachedLaunchSnapshot {
+                    return
+                }
+            }
             do {
                 let page = try await AppPerformanceSignposts.measure("ForumProviderLoad") {
                     try await session.provider.forumPosts(
@@ -393,6 +424,15 @@ extension AppModel {
         forumPaginationError = nil
         hasLoadedForumPosts = true
         if !isSearch, reset {
+            if forumSelectedTagIDs.isEmpty {
+                saveCachedForumPosts(
+                    page.posts,
+                    nextOffset: page.nextOffset,
+                    hasMore: page.hasMore,
+                    for: channelID,
+                    in: accountSession()
+                )
+            }
             acknowledgeForumVisitIfNeeded(channelID: channelID)
         }
     }

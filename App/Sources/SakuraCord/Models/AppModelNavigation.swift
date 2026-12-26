@@ -630,6 +630,7 @@ extension AppModel {
             )
         }
         restoreGuildChannelSelection(guildID: guildID, rememberedChannelID: rememberedChannelID, keepsFriends: keepsFriends)
+        prewarmDiskChannelCache(for: guildID, account: session)
         beginMemberLoad(for: guildID)
     }
 

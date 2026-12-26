@@ -214,6 +214,8 @@ extension DiscordRESTProvider {
         requestSafetyCircuitIsOpen = true
         gatewayFastCachePersistTask?.cancel()
         gatewayFastCachePersistTask = nil
+        searchUserPublicationTask?.cancel()
+        searchUserPublicationTask = nil
         persistedResumeBootstrapSnapshot = nil
         cancelStartupSearchCacheLoad()
         await flushForwardSearchPeopleCachePersistence()

@@ -69,6 +69,14 @@ extension AppModel {
         guard hasMoreLaterMessages else {
             storeCachedMessages(messages, for: channelID)
             storeCachedMessageRows(messageRows, for: channelID)
+            if hasCompletedInitialMessageLoad, !messages.isEmpty {
+                saveCachedChannelMessages(
+                    messages,
+                    hasMoreBefore: hasMoreMessages,
+                    for: channelID,
+                    in: accountSession()
+                )
+            }
             return
         }
         guard detachedWindowEpoch == historyEpoch else {
@@ -185,16 +193,53 @@ extension AppModel {
             channelLoadTask = restoreSelectedDraft(channelID: channelID, generation: generation)
             return
         }
-        isLoadingMessages = true
-        preserveUnreadDividerIfNeeded(channelID: channelID)
         let account = accountSession()
+        if jumpTarget == nil, let warmDisk = takeDiskWarmMessages(for: channelID), !warmDisk.messages.isEmpty {
+            restoreSelectedMessages(warmDisk.messages, preparedRows: nil)
+            hasMoreMessages = warmDisk.hasMoreBefore
+            hasMoreLaterMessages = false
+            prewarmDiskRestoredRows(for: warmDisk.messages)
+            if isPresentingCachedLaunchSnapshot {
+                isLoadingMessages = false
+                hasCompletedInitialMessageLoad = true
+                preserveUnreadDividerIfNeeded(channelID: channelID)
+                channelLoadTask = restoreSelectedDraft(channelID: channelID, generation: generation)
+                return
+            }
+            if canSkipRestRefetch(for: channelID, cached: warmDisk) {
+                hasMoreCache[channelID] = warmDisk.hasMoreBefore
+                presentLoadedSelectedHistory(channelID: channelID)
+                channelLoadTask = restoreSelectedDraft(channelID: channelID, generation: generation)
+                return
+            }
+            isLoadingMessages = false
+            hasCompletedInitialMessageLoad = true
+            preserveUnreadDividerIfNeeded(channelID: channelID)
+            channelLoadTask = startAccountChildTask(account: account) { model, account in
+                await model.loadSelectedChannel(
+                    channelID,
+                    generation: generation,
+                    account: account
+                )
+            }
+            return
+        }
+        let expectsDiskHit = jumpTarget == nil && diskCachedChannelIDs.contains(channelID)
+        isLoadingMessages = !expectsDiskHit
+        preserveUnreadDividerIfNeeded(channelID: channelID)
         if isPresentingCachedLaunchSnapshot {
             channelLoadTask = startAccountChildTask(account: account) { model, account in
-                _ = await model.presentDiskCachedMessagesIfAvailable(
+                let hit = await model.presentDiskCachedMessagesIfAvailable(
                     channelID: channelID,
                     generation: generation,
                     account: account
                 )
+                if hit == nil,
+                   model.isCurrentAccountSession(account),
+                   model.isCurrentLoad(channelID, generation: generation)
+                {
+                    model.isLoadingMessages = true
+                }
             }
             return
         }
@@ -321,6 +366,26 @@ extension AppModel {
             else { return }
             model.composer.restoreDraft(savedDraft, in: .channel, ifUnchangedSince: draftRevision)
         }
+        let hasBootstrapPrefetch = bootstrapHistoryPrefetch?.channelID == channelID
+        if messages.isEmpty, diskCachedChannelIDs.contains(channelID), !hasBootstrapPrefetch {
+            let cached = await presentDiskCachedMessagesIfAvailable(
+                channelID: channelID,
+                generation: generation,
+                account: account
+            )
+            guard isCurrentAccountSession(account),
+                  isCurrentLoad(channelID, generation: generation)
+            else { return }
+            if let cached, canSkipRestRefetch(for: channelID, cached: cached) {
+                hasMoreCache[channelID] = cached.hasMoreBefore
+                presentLoadedSelectedHistory(channelID: channelID)
+                return
+            }
+            if cached == nil {
+                isLoadingMessages = true
+            }
+        }
+
         // Discord lets already-dispatched history reads finish when the user
         // switches channels. Besides retaining the response in MessageStore,
         // this also lets UserStore learn authors for account-wide picker
@@ -333,7 +398,7 @@ extension AppModel {
             account: account
         )
 
-        if messages.isEmpty {
+        if messages.isEmpty, !diskCachedChannelIDs.contains(channelID) {
             _ = await presentDiskCachedMessagesIfAvailable(
                 channelID: channelID,
                 generation: generation,
@@ -670,6 +735,15 @@ extension AppModel {
                     hydrated,
                     presentationMessageIDs: affectedMessageIDs
                 )
+                if !hasMoreLaterMessages, hasCompletedInitialMessageLoad {
+                    saveCachedChannelMessages(
+                        messages,
+                        hasMoreBefore: hasMoreMessages,
+                        hydrated: true,
+                        for: channelID,
+                        in: session
+                    )
+                }
             } else if !affectedMessageIDs.isEmpty {
                 publishMessageRowsUpdate(
                     changedMessageIDs: affectedMessageIDs

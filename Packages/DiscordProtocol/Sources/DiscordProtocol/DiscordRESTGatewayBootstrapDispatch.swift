@@ -189,6 +189,8 @@ extension DiscordRESTProvider {
         cachedPrivateRecipientIDsByChannelID = [:]
         cachedGatewayUsersByID = [:]
         cachedGatewayDomainUsersByID = [:]
+        searchUserPublicationTask?.cancel()
+        searchUserPublicationTask = nil
         cachedGatewayUserOrder = []
         cachedGatewayUserIDs = []
         messageSearchUserIDs = []
