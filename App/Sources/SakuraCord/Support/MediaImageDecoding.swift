@@ -281,8 +281,13 @@ actor NativeTimelineMediaDecodeScheduler {
     typealias DecodeOperation = @Sendable (Data, Int) -> CGImage?
 
     static let shared = NativeTimelineMediaDecodeScheduler()
+    #if os(iOS)
+    static let maximumConcurrentDecodes = 4
+    static let maximumConcurrentPrefetchDecodes = 2
+    #else
     static let maximumConcurrentDecodes = 2
     static let maximumConcurrentPrefetchDecodes = 1
+    #endif
 
     private struct Waiter {
         let id: UUID

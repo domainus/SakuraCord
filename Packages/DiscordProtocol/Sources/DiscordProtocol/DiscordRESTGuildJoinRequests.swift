@@ -109,7 +109,11 @@ extension DiscordRESTProvider {
     }
 
     func applyReadyGuildJoinRequests(_ body: JSONValue) {
-        let requests = (try? JSONValueDecoder().decode(GuildJoinRequestsReadyDTO.self, from: body))?.guildJoinRequests ?? []
+        applyReadyGuildJoinRequests(.json(body))
+    }
+
+    func applyReadyGuildJoinRequests(_ payload: GatewayDispatchPayload) {
+        let requests = (try? payload.decode(GuildJoinRequestsReadyDTO.self))?.guildJoinRequests ?? []
         cachedGuildJoinRequests = Dictionary(requests.compactMap { $0.domain() }.map { ($0.guildID, $0) }) { $1 }
         publishGuildJoinRequests()
     }

@@ -22,6 +22,7 @@ extension AppModel {
     func clearLocalActivity() async throws {
         let session = accountSession()
         try await session.provider.clearLocalSearchCache()
+        await session.launchCache?.clearAll()
         guard isCurrentAccountSession(session) else { throw LocalPrivacyActionError.accountChanged }
         snapshot?.forwardChannelStoreOrder = []
         destinationSearchSourceRevision &+= 1

@@ -737,6 +737,9 @@ extension DiscordRESTProvider {
         requestSafetyCircuitIsOpen = true
         authorizationValue = nil
         gatewayReady = false
+        if let accountID, usesGatewayFastDiskCache {
+            DiscordGatewayFastCache.remove(for: accountID)
+        }
         gatewayEventTask?.cancel()
         gatewayEventTask = nil
         await gatewaySession?.stop()

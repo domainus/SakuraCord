@@ -709,9 +709,43 @@ struct GatewayActivityInstanceDTO: Decodable {
 
 struct GatewayReadyGuildsDTO: Decodable {
     struct GuildReference: Decodable {
+        struct PartialUpdatesDTO: Decodable {
+            var channels: [ChannelDTO]
+            var roles: [GuildRoleDTO]
+            var emojis: [GuildEmojiDTO]
+            var stickers: [MessageStickerDTO]
+            var deletedChannelIDs: [String]
+            var deletedRoleIDs: [String]
+            var deletedEmojiIDs: [String]
+            var deletedStickerIDs: [String]
+
+            enum CodingKeys: String, CodingKey {
+                case channels, roles, emojis, stickers
+                case deletedChannelIDs = "deleted_channel_ids"
+                case deletedRoleIDs = "deleted_role_ids"
+                case deletedEmojiIDs = "deleted_emoji_ids"
+                case deletedStickerIDs = "deleted_sticker_ids"
+            }
+
+            init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                channels = (try? container.decode(LossyList<ChannelDTO>.self, forKey: .channels))?.elements ?? []
+                roles = (try? container.decode(LossyList<GuildRoleDTO>.self, forKey: .roles))?.elements ?? []
+                emojis = (try? container.decode(LossyList<GuildEmojiDTO>.self, forKey: .emojis))?.elements ?? []
+                stickers = (try? container.decode(LossyList<MessageStickerDTO>.self, forKey: .stickers))?.elements ?? []
+                deletedChannelIDs = (try? container.decode([String].self, forKey: .deletedChannelIDs)) ?? []
+                deletedRoleIDs = (try? container.decode([String].self, forKey: .deletedRoleIDs)) ?? []
+                deletedEmojiIDs = (try? container.decode([String].self, forKey: .deletedEmojiIDs)) ?? []
+                deletedStickerIDs = (try? container.decode([String].self, forKey: .deletedStickerIDs)) ?? []
+            }
+        }
+
         var joinedAt: String?
         var nsfwLevel: Int?
         var id: String
+        var version: String?
+        var dataMode: String?
+        var partialUpdates: PartialUpdatesDTO?
         var name: String?
         var icon: String?
         var homeHeader: String?
@@ -732,7 +766,9 @@ struct GatewayReadyGuildsDTO: Decodable {
         var activityInstances: [GatewayActivityInstanceDTO]
 
         enum CodingKeys: String, CodingKey {
-            case id, name, icon, owner, permissions, properties, features, profile
+            case id, version, name, icon, owner, permissions, properties, features, profile
+            case dataMode = "data_mode"
+            case partialUpdates = "partial_updates"
             case joinedAt = "joined_at"
             case nsfwLevel = "nsfw_level"
             case homeHeader = "home_header"
@@ -754,6 +790,9 @@ struct GatewayReadyGuildsDTO: Decodable {
             nsfwLevel = (try? container.decode(Int.self, forKey: .nsfwLevel)) ?? nested?.nsfwLevel
             joinedAt = try container.decodeIfPresent(String.self, forKey: .joinedAt)
             id = try container.decode(String.self, forKey: .id)
+            version = try? container.decode(StringOrIntegerDTO.self, forKey: .version).value
+            dataMode = try? container.decode(String.self, forKey: .dataMode)
+            partialUpdates = try? container.decode(PartialUpdatesDTO.self, forKey: .partialUpdates)
             name = (try? container.decode(String.self, forKey: .name)) ?? nested?.name
             icon = (try? container.decode(String.self, forKey: .icon)) ?? nested?.icon
             homeHeader = (try? container.decode(String.self, forKey: .homeHeader)) ?? nested?.homeHeader
@@ -842,6 +881,8 @@ struct GatewayReadyGuildsDTO: Decodable {
     var privateChannels: [ChannelDTO]
     var lazyPrivateChannels: [ChannelDTO]
     var currentUser: UserDTO?
+    var accountDetails: DiscordAccountDetailsDTO?
+    var authSessionIDHash: String?
     var experiments: DiscordExperiments
     var users: [UserDTO]
     var relationships: [UserID: RelationshipRecord]
@@ -862,6 +903,7 @@ struct GatewayReadyGuildsDTO: Decodable {
         case privateChannels = "private_channels"
         case lazyPrivateChannels = "lazy_private_channels"
         case currentUser = "user"
+        case authSessionIDHash = "auth_session_id_hash"
         case experiments
         case guildExperiments = "guild_experiments"
         case apexExperiments = "apex_experiments"
@@ -897,6 +939,8 @@ struct GatewayReadyGuildsDTO: Decodable {
                 LossyList<ChannelDTO>.self, forKey: .lazyPrivateChannels
             ))?.elements ?? []
         currentUser = try? container.decode(UserDTO.self, forKey: .currentUser)
+        accountDetails = try? container.decode(DiscordAccountDetailsDTO.self, forKey: .currentUser)
+        authSessionIDHash = try? container.decode(String.self, forKey: .authSessionIDHash)
         experiments = DiscordExperiments(
             user: try? container.decode(JSONValue.self, forKey: .experiments),
             guild: try? container.decode(JSONValue.self, forKey: .guildExperiments),
@@ -921,9 +965,10 @@ struct GatewayReadyGuildsDTO: Decodable {
         blockedOrIgnoredUserIDs = Set(relationshipDTOs.compactMap {
             $0.type == RelationshipType.blocked.rawValue || $0.userIgnored == true ? UserID($0.id) : nil
         })
+        var seenUserIDs = Set(users.map(\.id))
         for relationship in relationshipDTOs {
             guard let user = relationship.user,
-                  !users.contains(where: { $0.id == user.id })
+                  seenUserIDs.insert(user.id).inserted
             else { continue }
             users.append(user)
         }
@@ -936,7 +981,7 @@ struct GatewayReadyGuildsDTO: Decodable {
                 GatewayMergedPresencesDTO.self,
                 forKey: .mergedPresences
             )) ?? GatewayMergedPresencesDTO()
-        if let currentUser, !users.contains(where: { $0.id == currentUser.id }) {
+        if let currentUser, seenUserIDs.insert(currentUser.id).inserted {
             users.append(currentUser)
         }
         mergedMembers =
@@ -1495,6 +1540,67 @@ struct GatewayUserSettingsProtoUpdateDTO: Decodable {
 }
 
 enum ReadySupplementalVoiceStateResolver {
+    private struct PayloadDTO: Decodable {
+        struct GuildVoiceStates: Decodable {
+            var id: String?
+            var voiceStates: [VoiceStateUpdateDTO]
+
+            enum CodingKeys: String, CodingKey {
+                case id
+                case voiceStates = "voice_states"
+            }
+
+            init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                id = try? container.decode(String.self, forKey: .id)
+                voiceStates = (try? container.decode(LossyList<VoiceStateUpdateDTO>.self, forKey: .voiceStates))?.elements ?? []
+            }
+        }
+
+        var mergedVoiceStates: JSONValue?
+        var guilds: [GuildVoiceStates]
+
+        enum CodingKeys: String, CodingKey {
+            case mergedVoiceStates = "merged_voice_states"
+            case guilds
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            mergedVoiceStates = try? container.decode(JSONValue.self, forKey: .mergedVoiceStates)
+            guilds = (try? container.decode(LossyList<GuildVoiceStates>.self, forKey: .guilds))?.elements ?? []
+        }
+    }
+
+    static func resolve(payload: GatewayDispatchPayload, gatewayGuildIDs: [GuildID]) -> [VoiceParticipantState] {
+        switch payload {
+        case let .json(body):
+            return resolve(body: body, gatewayGuildIDs: gatewayGuildIDs)
+        case .etf:
+            guard let decoded = try? payload.decode(PayloadDTO.self) else { return [] }
+            var resolved: [VoiceParticipantState] = []
+            if let merged = decoded.mergedVoiceStates {
+                resolved.append(contentsOf: resolve(
+                    body: .object(["merged_voice_states": merged]),
+                    gatewayGuildIDs: gatewayGuildIDs
+                ))
+            }
+            for guild in decoded.guilds {
+                let guildID = guild.id.flatMap(GuildID.init)
+                for dto in guild.voiceStates {
+                    if let state = dto.domain(defaultGuildID: guildID) {
+                        resolved.append(state)
+                    }
+                }
+            }
+            var byUserID: [UserID: VoiceParticipantState] = [:]
+            for state in resolved {
+                byUserID[state.userID] = state
+            }
+            return Array(byUserID.values)
+        }
+    }
+
     static func resolve(body: JSONValue, gatewayGuildIDs: [GuildID]) -> [VoiceParticipantState] {
         guard case let .object(root) = body else {
             return []

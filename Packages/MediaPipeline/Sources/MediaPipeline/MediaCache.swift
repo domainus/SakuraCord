@@ -116,16 +116,21 @@ public actor MediaCache {
         let generation = storageGeneration
         let fileURL = cachedFileURL(for: url)
         let accessDate = Date()
+        let shouldTouchDiskMTime = cachedFileIndex?[fileURL].map {
+            accessDate.timeIntervalSince($0.lastAccess) >= 60
+        } ?? true
         let data = try await performFileOperation {
             guard FileManager.default.fileExists(atPath: fileURL.path) else {
                 return nil as Data?
             }
             do {
                 let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
-                try? FileManager.default.setAttributes(
-                    [.modificationDate: accessDate],
-                    ofItemAtPath: fileURL.path
-                )
+                if shouldTouchDiskMTime {
+                    try? FileManager.default.setAttributes(
+                        [.modificationDate: accessDate],
+                        ofItemAtPath: fileURL.path
+                    )
+                }
                 return data
             } catch {
                 try? FileManager.default.removeItem(at: fileURL)
@@ -149,9 +154,14 @@ public actor MediaCache {
         let generation = storageGeneration
         let fileURL = cachedFileURL(for: url)
         let accessDate = Date()
+        let shouldTouchDiskMTime = cachedFileIndex?[fileURL].map {
+            accessDate.timeIntervalSince($0.lastAccess) >= 60
+        } ?? true
         let exists = try await performFileOperation {
             guard FileManager.default.fileExists(atPath: fileURL.path) else { return false }
-            try? FileManager.default.setAttributes([.modificationDate: accessDate], ofItemAtPath: fileURL.path)
+            if shouldTouchDiskMTime {
+                try? FileManager.default.setAttributes([.modificationDate: accessDate], ofItemAtPath: fileURL.path)
+            }
             return true
         }
         guard exists, generation == storageGeneration, !isRemovingAll else { return nil }

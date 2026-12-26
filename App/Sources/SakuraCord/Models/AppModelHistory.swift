@@ -188,6 +188,16 @@ extension AppModel {
         isLoadingMessages = true
         preserveUnreadDividerIfNeeded(channelID: channelID)
         let account = accountSession()
+        if isPresentingCachedLaunchSnapshot {
+            channelLoadTask = startAccountChildTask(account: account) { model, account in
+                _ = await model.presentDiskCachedMessagesIfAvailable(
+                    channelID: channelID,
+                    generation: generation,
+                    account: account
+                )
+            }
+            return
+        }
         if let jumpTarget {
             // A jump into a channel with nothing loaded reads only the window
             // around its target, as the official client does. The selection's
@@ -302,10 +312,14 @@ extension AppModel {
             )
         }
         let draftRevision = composer.draftRevision
-        async let storedDraft = AppPerformanceSignposts.measure(
-            "ConversationDraftLoad"
-        ) {
-            await storedDraft(in: channelID, account: account)
+        _ = startAccountChildTask(account: account) { model, account in
+            let savedDraft = await AppPerformanceSignposts.measure("ConversationDraftLoad") {
+                await model.storedDraft(in: channelID, account: account)
+            }
+            guard model.isCurrentAccountSession(account),
+                  model.isCurrentLoad(channelID, generation: generation)
+            else { return }
+            model.composer.restoreDraft(savedDraft, in: .channel, ifUnchangedSince: draftRevision)
         }
         // Discord lets already-dispatched history reads finish when the user
         // switches channels. Besides retaining the response in MessageStore,
@@ -319,11 +333,16 @@ extension AppModel {
             account: account
         )
 
-        let savedDraft = await storedDraft
-        guard isCurrentAccountSession(account),
-              isCurrentLoad(channelID, generation: generation)
-        else { return }
-        composer.restoreDraft(savedDraft, in: .channel, ifUnchangedSince: draftRevision)
+        if messages.isEmpty {
+            _ = await presentDiskCachedMessagesIfAvailable(
+                channelID: channelID,
+                generation: generation,
+                account: account
+            )
+            guard isCurrentAccountSession(account),
+                  isCurrentLoad(channelID, generation: generation)
+            else { return }
+        }
 
         do {
             let page = try await freshPageTask.value
@@ -590,6 +609,12 @@ extension AppModel {
         hasCompletedInitialMessageLoad = true
         readState.observeLoadedMessages(channelID: channelID, messages: messages)
         preserveUnreadDividerIfNeeded(channelID: channelID)
+        saveCachedChannelMessages(
+            messages,
+            hasMoreBefore: hasMoreBefore,
+            for: channelID,
+            in: session
+        )
         reportConversationHistoryLoaded(channelID: channelID)
     }
 

@@ -262,6 +262,67 @@ struct GuildRoleDTO: Decodable {
             isPurchasableSubscription = try values.decodeIfPresent(String.self, forKey: .subscriptionListingID) != nil
                 && values.contains(.availableForPurchase)
         }
+
+        init(isPurchasableSubscription: Bool) {
+            self.isPurchasableSubscription = isPurchasableSubscription
+        }
+    }
+
+    struct CacheSnapshot {
+        var id: String
+        var name: String
+        var position: Int
+        var hoist: Bool
+        var color: UInt32?
+        var primaryColor: UInt32?
+        var secondaryColor: UInt32?
+        var tertiaryColor: UInt32?
+        var icon: String?
+        var unicodeEmoji: String?
+        var mentionable: Bool?
+        var permissions: String?
+        var isPurchasableSubscription: Bool
+        var guildFeatures: Set<String>?
+    }
+
+    func cacheSnapshot() -> CacheSnapshot {
+        CacheSnapshot(
+            id: id,
+            name: name,
+            position: position,
+            hoist: hoist,
+            color: color,
+            primaryColor: colors?.primaryColor,
+            secondaryColor: colors?.secondaryColor,
+            tertiaryColor: colors?.tertiaryColor,
+            icon: icon,
+            unicodeEmoji: unicodeEmoji,
+            mentionable: mentionable,
+            permissions: permissions,
+            isPurchasableSubscription: tags?.isPurchasableSubscription ?? false,
+            guildFeatures: guildFeatures
+        )
+    }
+
+    init(cachedRecord: CachedGuildRoleDTORecord) {
+        id = cachedRecord.id
+        name = cachedRecord.name
+        position = cachedRecord.position
+        hoist = cachedRecord.hoist
+        color = cachedRecord.color
+        if cachedRecord.primaryColor != nil || cachedRecord.secondaryColor != nil || cachedRecord.tertiaryColor != nil {
+            colors = GuildRoleColorsDTO(
+                primaryColor: cachedRecord.primaryColor,
+                secondaryColor: cachedRecord.secondaryColor,
+                tertiaryColor: cachedRecord.tertiaryColor
+            )
+        }
+        icon = cachedRecord.icon
+        unicodeEmoji = cachedRecord.unicodeEmoji
+        mentionable = cachedRecord.mentionable
+        permissions = cachedRecord.permissions
+        tags = cachedRecord.isPurchasableSubscription ? Tags(isPurchasableSubscription: true) : nil
+        guildFeatures = cachedRecord.guildFeatures
     }
 
     var id: String

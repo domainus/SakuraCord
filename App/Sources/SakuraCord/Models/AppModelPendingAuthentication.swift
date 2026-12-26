@@ -1,6 +1,7 @@
 import DiscordProtocol
 import Foundation
 import SakuraCordModels
+import SakuraCordPersistence
 
 extension AppModel {
     func connectPendingAuthenticatedAccount(
@@ -99,6 +100,14 @@ extension AppModel {
             credentialHandlesByAccountID[handle.accountID] = handle
             database = AppPerformanceSignposts.measureSync("AccountDatabaseOpen") {
                 AccountID(handle.accountID).flatMap(accountDatabaseFactory)
+            }
+            launchCache = if !isEphemeral, let accountID = AccountID(handle.accountID) {
+                try? AccountLaunchCache(
+                    accountID: accountID,
+                    directory: SimulatorAccountStorage.launchCacheDirectory
+                )
+            } else {
+                nil
             }
             resetAccountScopedState(for: handle)
             await refreshSupportedCapabilities(for: session)

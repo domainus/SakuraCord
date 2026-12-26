@@ -13,7 +13,12 @@ extension AppModel {
         guard snapshot == nil else { return }
         guard await prepareSessionStart() else { return }
         guard isCurrentAccountSession(session) else { return }
-        if publishesSessionState {
+        let presentedCachedWorkspace = await applyCachedLaunchSnapshotIfAvailable(
+            for: session,
+            publishesSessionState: publishesSessionState
+        )
+        guard isCurrentAccountSession(session) else { return }
+        if publishesSessionState, !presentedCachedWorkspace {
             sessionState = .connecting
         }
         await refreshSupportedCapabilities(for: session)
@@ -84,6 +89,7 @@ extension AppModel {
         // work still finishing for the rejected session can no longer record
         // the account afresh and clear the flag.
         if let rejectedAccountID {
+            await session.launchCache?.clearAll()
             await markSavedAccountSignInRequired(rejectedAccountID)
         }
     }
@@ -260,6 +266,8 @@ extension AppModel {
         statusRevision: UInt64? = nil
     ) async {
         if let account, !isCurrentAccountSession(account) { return }
+        let hadCachedLaunchSnapshot = isPresentingCachedLaunchSnapshot
+        isPresentingCachedLaunchSnapshot = false
         let statusRevision = statusRevision ?? currentStatusRevision
         AppPerformanceSignposts.measureSync("BootstrapSnapshotPublish") {
             snapshot = value
@@ -281,12 +289,6 @@ extension AppModel {
             bootstrapAccount,
             session: account
         )
-        let initialReadState = await makeBootstrapReadState(from: value)
-        guard canPublishBootstrap(for: account) else { return }
-        AppPerformanceSignposts.measureSync("BootstrapReadStatePublication") {
-            reconcilePrivateCallSounds()
-            readState.applyInitialState(initialReadState)
-        }
         let accountID = credentialHandle?.accountID
         let launchRestoration = SettingsConversationRestorationStore.shared
             .consumeLaunchRestoration(accountID: accountID)
@@ -308,12 +310,26 @@ extension AppModel {
             in: value,
             retainedChannel: retainedChannel
         )
-        beginCurrentUserProfilePrefetch(in: initialGuildID, account: account)
+        // Start initial history and profile fetches before full-account read-state
+        // and unread-access computation so network RTT overlaps local work.
         let initialHistoryChannelID = bootstrapInitialHistoryChannelID(
             in: value,
             retainedChannel: retainedChannel,
             initialGuildID: initialGuildID
         )
+        if let initialHistoryChannelID, let account {
+            beginBootstrapHistoryPrefetch(
+                channelID: initialHistoryChannelID,
+                account: account
+            )
+        }
+        beginCurrentUserProfilePrefetch(in: initialGuildID, account: account)
+        let initialReadState = await makeBootstrapReadState(from: value)
+        guard canPublishBootstrap(for: account) else { return }
+        AppPerformanceSignposts.measureSync("BootstrapReadStatePublication") {
+            reconcilePrivateCallSounds()
+            readState.applyInitialState(initialReadState)
+        }
         let initialAccess = await prepareBootstrapInitialAccess(account: account)
         guard let initialAccess else { return }
         guard canPublishBootstrap(for: account) else { return }
@@ -324,12 +340,6 @@ extension AppModel {
         publishBootstrapAuthenticationState()
         if publishesSessionState {
             sessionState = .workspace
-        }
-        if let initialHistoryChannelID, let account {
-            beginBootstrapHistoryPrefetch(
-                channelID: initialHistoryChannelID,
-                account: account
-            )
         }
         guard await seedBootstrapMemberCacheAndRestorePresence(
             from: value,
@@ -350,6 +360,12 @@ extension AppModel {
            selectedChannelID != retainedChannel.id
         {
             selectedChannelID = retainedChannel.id
+        } else if hadCachedLaunchSnapshot,
+                  selectedChannelID != nil,
+                  channelLoadTask == nil,
+                  selectedChannel?.kind != .forum
+        {
+            refreshSelectedChannelPreservingHistory()
         }
         await accountPersistence
         guard canPublishBootstrap(for: account) else { return }
@@ -358,6 +374,7 @@ extension AppModel {
         await AppPerformanceSignposts.measure("BootstrapInitialConversation") {
             await channelLoadTask?.value
         }
+        saveLaunchCacheSnapshot()
     }
 
     private func prepareBootstrapInitialAccess(

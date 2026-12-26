@@ -80,6 +80,7 @@ struct SakuraCordApp: App {
 
     /// Runs on leaving the screen and again when the connection is about to stop.
     private func leave() {
+        model.saveLaunchCacheSnapshot()
         PadWidgetFeed.update(from: model)
         PadConversationDirectory.update(from: model)
         if model.connectionState == .ready { PadBackgroundCheck.markSeen() }

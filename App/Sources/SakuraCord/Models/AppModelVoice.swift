@@ -18,6 +18,7 @@ extension AppModel {
     }
 
     func joinVoice(_ channel: Channel) async {
+        ensureMediaDeviceMonitorStarted()
         guard canJoinVoice(channel) else { return }
         if activeVoiceChannel?.id == channel.id,
            voiceSessionState == .connected || voiceSessionState == .connecting

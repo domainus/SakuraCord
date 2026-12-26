@@ -4,6 +4,20 @@ import SakuraCordModels
 extension DiscordRESTProvider {
     func handleGatewayGuildEvent(
         name: String,
+        payload: GatewayDispatchPayload
+    ) async -> Bool {
+        if name == "GUILD_CREATE" {
+            await handleGuildCreateDispatch(name: name, payload: payload)
+            return true
+        }
+        return await handleGatewayGuildEvent(
+            name: name,
+            body: payload.materializedJSONValue()
+        )
+    }
+
+    func handleGatewayGuildEvent(
+        name: String,
         body: JSONValue
     ) async -> Bool {
         if handleInboxEventDispatch(name: name, body: body) { return true }
@@ -11,7 +25,7 @@ extension DiscordRESTProvider {
         case "GUILD_DELETE":
             await handleGuildDeleteDispatch(name: name, body: body)
         case "GUILD_CREATE":
-            await handleGuildCreateDispatch(name: name, body: body)
+            await handleGuildCreateDispatch(name: name, payload: .json(body))
         case "GUILD_UPDATE":
             await handleGuildUpdateDispatch(name: name, body: body)
         case "GUILD_EMOJIS_UPDATE":
@@ -52,13 +66,13 @@ extension DiscordRESTProvider {
 
     func handleGuildCreateDispatch(
         name: String,
-        body: JSONValue
+        payload: GatewayDispatchPayload
     ) async {
         let delivery = continuation
         delivery?.beginBatch()
         defer { delivery?.endBatch() }
-        applyGuildInboxEvents(body)
-        if let patch = try? JSONValueDecoder().decode(GatewayGuildPatchDTO.self, from: body),
+        applyGuildInboxEvents(payload)
+        if let patch = try? payload.decode(GatewayGuildPatchDTO.self),
            let guildID = GuildID(patch.id),
            var guild = patch.applying(
                to: cachedGuilds[guildID], currentUserID: currentUser?.id
@@ -70,7 +84,7 @@ extension DiscordRESTProvider {
             insertGuildIntoRailIfNeeded(guildID)
             publishGuildLayout()
         }
-        if let catalog = try? JSONValueDecoder().decode(GatewayGuildCatalogDTO.self, from: body),
+        if let catalog = try? payload.decode(GatewayGuildCatalogDTO.self),
            let guildID = GuildID(catalog.id)
         {
             if let channels = catalog.channels {
@@ -143,21 +157,20 @@ extension DiscordRESTProvider {
                 }
             }
         }
-        if let emojiSnapshot = try? JSONValueDecoder().decode(
-            GatewayGuildEmojiSnapshotDTO.self,
-            from: body
+        if let emojiSnapshot = try? payload.decode(
+            GatewayGuildEmojiSnapshotDTO.self
         ),
             let guildID = GuildID(emojiSnapshot.id),
             let emojis = emojiSnapshot.emojis
         {
             publishEmojiCollection(emojis, guildID: guildID)
         }
-        publishInitialGuildVoiceStates(from: body)
+        publishInitialGuildVoiceStates(from: payload)
     }
 
-    private func publishInitialGuildVoiceStates(from body: JSONValue) {
-        if let snapshot = try? JSONValueDecoder().decode(
-            GuildVoiceStateSnapshotDTO.self, from: body
+    private func publishInitialGuildVoiceStates(from payload: GatewayDispatchPayload) {
+        if let snapshot = try? payload.decode(
+            GuildVoiceStateSnapshotDTO.self
         ) {
             let states = snapshot.domainVoiceStates
             gatewayLogger.info(

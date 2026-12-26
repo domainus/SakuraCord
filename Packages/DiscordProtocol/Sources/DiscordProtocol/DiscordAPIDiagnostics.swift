@@ -566,7 +566,13 @@ public final class DiscordAPIDiagnosticStore: @unchecked Sendable {
             "event": Payload(.sanitized(envelope.eventName.map(JSONValue.string) ?? .null)),
         ]
         if retainsPayloadDetails {
-            payload["data"] = Payload(.json(envelope.data ?? .null))
+            if let eventName = envelope.eventName,
+               Self.isBootstrapGatewayEvent(eventName)
+            {
+                payload["data"] = Payload(.sanitized(Self.bootstrapPayloadSummary(envelope.data)))
+            } else {
+                payload["data"] = Payload(.json(envelope.data ?? .null))
+            }
         }
         append(
             transport: transport,
@@ -574,6 +580,60 @@ public final class DiscordAPIDiagnosticStore: @unchecked Sendable {
             operation: .named(envelope.eventName ?? "opcode_\(envelope.op)"),
             payload: Payload(.object(payload))
         )
+    }
+
+    /// Lightweight diagnostic record for raw-bytes Gateway frames (such as ETF
+    /// dispatches) that avoids materializing multi-megabyte JSONValue ASTs.
+    func recordGatewayFrameSummary(
+        transport: String = "gateway",
+        direction: String,
+        op: Int,
+        sequence: Int?,
+        eventName: String?,
+        byteCount: Int
+    ) {
+        var payload: [String: Payload] = [
+            "op": Payload(.sanitized(.number(Double(op)))),
+            "sequence": Payload(.sanitized(sequence.map { .number(Double($0)) } ?? .null)),
+            "event": Payload(.sanitized(eventName.map(JSONValue.string) ?? .null)),
+            "byte_count": Payload(.sanitized(.number(Double(byteCount)))),
+        ]
+        if retainsPayloadDetails, let eventName, Self.isBootstrapGatewayEvent(eventName) {
+            payload["data"] = Payload(.sanitized(.object([
+                "summary": .string("omitted_bootstrap_payload"),
+                "byte_count": .number(Double(byteCount)),
+            ])))
+        }
+        append(
+            transport: transport,
+            direction: direction,
+            operation: .named(eventName ?? "opcode_\(op)"),
+            payload: Payload(.object(payload))
+        )
+    }
+
+    private static func isBootstrapGatewayEvent(_ eventName: String) -> Bool {
+        eventName == "READY" || eventName == "READY_SUPPLEMENTAL"
+    }
+
+    private static func bootstrapPayloadSummary(_ data: JSONValue?) -> JSONValue {
+        guard case let .object(object)? = data else {
+            return .object(["summary": .string("omitted_bootstrap_payload")])
+        }
+        var summary: [String: JSONValue] = [
+            "summary": .string("omitted_bootstrap_payload"),
+            "top_level_key_count": .number(Double(object.count)),
+        ]
+        if case let .array(guilds)? = object["guilds"] {
+            summary["guild_count"] = .number(Double(guilds.count))
+        }
+        if case let .array(channels)? = object["private_channels"] {
+            summary["private_channel_count"] = .number(Double(channels.count))
+        }
+        if case let .array(users)? = object["users"] {
+            summary["user_count"] = .number(Double(users.count))
+        }
+        return .object(summary)
     }
 
     public func recordGatewayData(

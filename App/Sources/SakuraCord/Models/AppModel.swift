@@ -779,6 +779,8 @@ final class AppModel {
 
     @ObservationIgnored var provider: any ChatProvider
     @ObservationIgnored var database: SakuraCordDatabase?
+    @ObservationIgnored var launchCache: AccountLaunchCache?
+    @ObservationIgnored var isPresentingCachedLaunchSnapshot = false
     @ObservationIgnored var accountSessionGeneration: UInt64 = 0
     @ObservationIgnored var installedAccountSessionRevision: UInt64 = 0
     @ObservationIgnored let accountTransitionCoordinator = AccountTransitionCoordinator()
@@ -1098,11 +1100,9 @@ final class AppModel {
         commandComposer.configureFrecencyScope(signedOutScope)
         configureEmojiFrecency(scope: signedOutScope)
         readState.reset(accountID: ephemeralAccountID)
-        mediaDeviceMonitor = MediaDeviceMonitor { [weak self] snapshot in
-            Task { @MainActor [weak self] in
-                await self?.installMediaDeviceSnapshot(snapshot)
-            }
-        }
+        #if !os(iOS)
+        ensureMediaDeviceMonitorStarted()
+        #endif
         configureAttachmentMedia()
     }
 

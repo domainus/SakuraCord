@@ -13,6 +13,9 @@ nonisolated enum SimulatorAccountStorage {
     /// never enter the real media cache. Nil outside a simulator launch.
     static var mediaCacheDirectory: URL? { directory("Caches") }
 
+    /// Isolated fast-launch cache directory for simulator runs.
+    static var launchCacheDirectory: URL? { directory("LaunchCache") }
+
     private static func directory(_ name: String) -> URL? {
         #if DEBUG
         guard DiscordNetworkRedirect.isActive else { return nil }

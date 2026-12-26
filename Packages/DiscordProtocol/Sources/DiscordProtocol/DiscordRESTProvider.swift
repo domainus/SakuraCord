@@ -68,6 +68,7 @@ public actor DiscordRESTProvider: PendingCredentialChatProvider {
     var captchaPresentations: [UUID: Task<String?, Never>] = [:]
     let usesEmojiDiskCache: Bool
     let usesForwardSearchPeopleDiskCache: Bool
+    let usesGatewayFastDiskCache: Bool
     let persistsResolvedInstallationID: Bool
     var clientAppState = "focused"
     var continuation: SessionEventBuffer<ClientEvent>?
@@ -250,6 +251,12 @@ public actor DiscordRESTProvider: PendingCredentialChatProvider {
     var requestedHistoryMemberIDs: [GuildID: Set<UserID>] = [:]
     var resolvingHistoryMemberIDs: [GuildID: Set<UserID>] = [:]
     var cachedGuildOnboarding: [GuildID: GuildOnboarding] = [:]
+    var cachedGuildVersionCatalog: [GuildID: DiscordGatewayFastCache.GuildVersionSnapshot] = [:]
+    var cachedGatewayEmojisByGuildID: [GuildID: [DiscordEmoji]] = [:]
+    var persistedResumeBootstrapSnapshot: InitialGatewaySnapshot?
+    var lastReadStatesSnapshot: [ChannelReadState] = []
+    var lastUsesNewNotifications = false
+    var gatewayFastCachePersistTask: Task<Void, Never>?
     var cachedGuilds: [GuildID: Guild] = [:]
     /// The current account's applications, one per server, from READY and Gateway join-request events.
     var cachedGuildJoinRequests: [GuildID: GuildJoinRequest] = [:]
@@ -391,7 +398,10 @@ public actor DiscordRESTProvider: PendingCredentialChatProvider {
 
     public func updateClientAppState(isFocused: Bool) async {
         clientAppState = isFocused ? "focused" : "unfocused"
-        if !isFocused { flushPendingStatusEdit() }
+        if !isFocused {
+            flushPendingStatusEdit()
+            await persistGatewayFastCacheNow()
+        }
         let heartbeat = clientMetadata.updateHeartbeatActivity(isActive: isFocused)
         await gatewaySession?.updateQOS(
             active: isFocused,
@@ -433,6 +443,7 @@ public actor DiscordRESTProvider: PendingCredentialChatProvider {
             apiDiagnostics: apiDiagnostics,
             usesEmojiDiskCache: usesEmojiDiskCache,
             usesForwardSearchPeopleDiskCache: usesForwardSearchPeopleDiskCache ?? (session == nil),
+            usesGatewayFastDiskCache: session == nil,
             ownsRESTSession: session == nil,
             persistsResolvedInstallationID: true,
             anonymisesUploadFilenames: anonymisesUploadFilenames,
@@ -462,6 +473,7 @@ public actor DiscordRESTProvider: PendingCredentialChatProvider {
             apiDiagnostics: apiDiagnostics,
             usesEmojiDiskCache: usesEmojiDiskCache,
             usesForwardSearchPeopleDiskCache: usesForwardSearchPeopleDiskCache ?? (session == nil),
+            usesGatewayFastDiskCache: session == nil,
             ownsRESTSession: session == nil,
             persistsResolvedInstallationID: true,
             anonymisesUploadFilenames: anonymisesUploadFilenames,
@@ -549,6 +561,7 @@ public actor DiscordRESTProvider: PendingCredentialChatProvider {
         apiDiagnostics: DiscordAPIDiagnosticStore = .shared,
         usesEmojiDiskCache: Bool = true,
         usesForwardSearchPeopleDiskCache: Bool = false,
+        usesGatewayFastDiskCache: Bool = false,
         ownsRESTSession: Bool = false,
         persistsResolvedInstallationID: Bool = false,
         anonymisesUploadFilenames: @escaping @Sendable () async -> Bool = { false },
@@ -574,6 +587,7 @@ public actor DiscordRESTProvider: PendingCredentialChatProvider {
         self.prepareUploadFile = prepareUploadFile
         self.usesEmojiDiskCache = usesEmojiDiskCache
         self.usesForwardSearchPeopleDiskCache = usesForwardSearchPeopleDiskCache
+        self.usesGatewayFastDiskCache = usesGatewayFastDiskCache
         self.persistsResolvedInstallationID = persistsResolvedInstallationID
     }
 }

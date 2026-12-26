@@ -98,6 +98,10 @@ extension DiscordRESTProvider {
         // Live channel identity remains available; discard the saved insertion order.
         cachedForwardChannelStoreOrder = []
         cachedEmojis = [:]
+        cachedGuildVersionCatalog = [:]
+        persistedResumeBootstrapSnapshot = nil
+        gatewayFastCachePersistTask?.cancel()
+        gatewayFastCachePersistTask = nil
         continuation?.yield(.knownUsersChanged(currentKnownUsers()))
         publishUserSearchAliases()
         if forwardPeopleCacheDirectoryOverride != nil {

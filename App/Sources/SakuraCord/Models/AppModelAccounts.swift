@@ -201,7 +201,21 @@ extension AppModel {
                 accountDatabaseFactory($0)
             }
         }
-        installAccountSession(provider: nextProvider, database: nextDatabase)
+        let nextLaunchCache: AccountLaunchCache? = if !isEphemeral,
+            let accountID = AccountID(handle.accountID)
+        {
+            try? AccountLaunchCache(
+                accountID: accountID,
+                directory: SimulatorAccountStorage.launchCacheDirectory
+            )
+        } else {
+            nil
+        }
+        installAccountSession(
+            provider: nextProvider,
+            database: nextDatabase,
+            launchCache: nextLaunchCache
+        )
         accountTransitionIsActive = false
         resetAccountScopedState(for: handle)
         resetAccountPresentationState()
@@ -267,6 +281,7 @@ extension AppModel {
     }
 
     func resetAccountPresentationState() {
+        isPresentingCachedLaunchSnapshot = false
         resetVoiceMessages()
         unreadPresentationRefreshTask?.cancel()
         unreadPresentationRefreshTask = nil

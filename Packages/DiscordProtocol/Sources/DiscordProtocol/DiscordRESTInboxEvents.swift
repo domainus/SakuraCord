@@ -41,7 +41,11 @@ public extension DiscordRESTProvider {
 
 extension DiscordRESTProvider {
     func applyReadyInboxEvents(_ body: JSONValue) {
-        guard let ready = try? JSONValueDecoder().decode(InboxEventsReadyDTO.self, from: body) else { return }
+        applyReadyInboxEvents(.json(body))
+    }
+
+    func applyReadyInboxEvents(_ payload: GatewayDispatchPayload) {
+        guard let ready = try? payload.decode(InboxEventsReadyDTO.self) else { return }
         let events = ready.guilds.flatMap(\.events).compactMap(\.domain)
         var states: [GuildID: InboxEventReadState] = [:]
         for entry in ready.readState.entries where entry.readStateType == 1 {
@@ -112,7 +116,11 @@ extension DiscordRESTProvider {
     }
 
     func applyGuildInboxEvents(_ body: JSONValue) {
-        guard let guild = try? JSONValueDecoder().decode(InboxEventsReadyDTO.Guild.self, from: body),
+        applyGuildInboxEvents(.json(body))
+    }
+
+    func applyGuildInboxEvents(_ payload: GatewayDispatchPayload) {
+        guard let guild = try? payload.decode(InboxEventsReadyDTO.Guild.self),
               let id = guild.id else { return }
         let events = guild.events.compactMap(\.domain)
         inboxScheduledEvents.events.removeAll { $0.guildID == id }

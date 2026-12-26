@@ -4,11 +4,29 @@ import SakuraCordModels
 extension DiscordRESTProvider {
     func handleGatewayBootstrapEvent(
         name: String,
+        payload: GatewayDispatchPayload
+    ) async -> Bool {
+        switch name {
+        case "READY", "RESUMED":
+            await handleReadyDispatch(name: name, payload: payload)
+        case "READY_SUPPLEMENTAL":
+            await handleReadySupplementalDispatch(name: name, payload: payload)
+        default:
+            return await handleGatewayBootstrapEvent(
+                name: name,
+                body: payload.materializedJSONValue()
+            )
+        }
+        return true
+    }
+
+    func handleGatewayBootstrapEvent(
+        name: String,
         body: JSONValue
     ) async -> Bool {
         switch name {
         case "READY", "RESUMED":
-            await handleReadyDispatch(name: name, body: body)
+            await handleReadyDispatch(name: name, payload: .json(body))
         case "AUTH_SESSION_CHANGE":
             if case let .object(values) = body,
                case let .string(hash) = values["auth_session_id_hash"] {
@@ -31,7 +49,7 @@ extension DiscordRESTProvider {
         case "GUILD_SOUNDBOARD_SOUND_DELETE":
             await handleGuildSoundboardSoundDeleteDispatch(name: name, body: body)
         case "READY_SUPPLEMENTAL":
-            await handleReadySupplementalDispatch(name: name, body: body)
+            await handleReadySupplementalDispatch(name: name, payload: .json(body))
         default:
             return false
         }
@@ -40,7 +58,7 @@ extension DiscordRESTProvider {
 
     func handleReadyDispatch(
         name: String,
-        body: JSONValue
+        payload: GatewayDispatchPayload
     ) async {
         subscribedPrivateCallChannelIDs = []
         let readyDecode = discordPerformanceSignposter.beginInterval(
@@ -48,13 +66,32 @@ extension DiscordRESTProvider {
             id: discordPerformanceSignposter.makeSignpostID()
         )
         let ready = name == "READY"
-            ? try? JSONValueDecoder().decode(GatewayReadyGuildsDTO.self, from: body)
+            ? try? payload.decode(GatewayReadyGuildsDTO.self)
             : nil
         discordPerformanceSignposter.endInterval("GatewayReadyDecode", readyDecode)
         guard let ready else {
             // Deliberately unlike the official client, a resumed session also
             // saves a pending status edit instead of waiting for a new READY.
-            if name == "RESUMED" { schedulePendingStatusEditSave() }
+            if name == "RESUMED" {
+                schedulePendingStatusEditSave()
+                if initialGatewaySnapshotResult == nil, let resumed = persistedResumeBootstrapSnapshot {
+                    persistedResumeBootstrapSnapshot = nil
+                    let delivery = continuation
+                    delivery?.beginBatch()
+                    for (guildID, _) in cachedGuildRoles {
+                        publishGuildRoles(guildID)
+                    }
+                    for (guildID, emojis) in cachedGatewayEmojisByGuildID {
+                        continuation?.yield(.emojisChanged(guildID: guildID, emojis: emojis))
+                    }
+                    for (guildID, stickers) in cachedStickersByGuild {
+                        continuation?.yield(.stickersChanged(guildID: guildID, stickers: stickers))
+                    }
+                    delivery?.endBatch()
+                    finishInitialGatewaySnapshot(resumed)
+                }
+                scheduleGatewayFastCachePersist()
+            }
             if name == "READY" {
                 failInitialGatewaySnapshot(
                     ChatProviderError.invalidRequest(
@@ -64,6 +101,7 @@ extension DiscordRESTProvider {
             }
             return
         }
+        persistedResumeBootstrapSnapshot = nil
         let interval = discordPerformanceSignposter.beginInterval(
             "GatewayReadyApplication",
             id: discordPerformanceSignposter.makeSignpostID()
@@ -84,10 +122,9 @@ extension DiscordRESTProvider {
         let delivery = continuation
         delivery?.beginBatch()
         defer { delivery?.endBatch() }
-        let account = try? JSONValueDecoder().decode(DiscordAccountReadyDTO.self, from: body)
         accountInformationRevision = UUID()
-        currentAccountDetails = account?.user?.domain()
-        currentAuthSessionIDHash = account?.authSessionIDHash
+        currentAccountDetails = ready.accountDetails?.domain()
+        currentAuthSessionIDHash = ready.authSessionIDHash
         // Self members built below, the bootstrap snapshot, and the
         // post-READY opcode 3 all read the account-wide status, or a pending
         // edit that READY must not replace first.
@@ -101,7 +138,7 @@ extension DiscordRESTProvider {
             ready,
             previousForumPosts: previousForumPosts
         )
-        applyReadyInboxEvents(body)
+        applyReadyInboxEvents(payload)
         finishReadyApplication(
             ready,
             readStates: metadata.readStates,
@@ -109,7 +146,7 @@ extension DiscordRESTProvider {
             voiceStateCount: guildProjection.voiceStateCount,
             currentUserRolesByGuild: guildProjection.currentUserRolesByGuild
         )
-        applyReadyGuildJoinRequests(body)
+        applyReadyGuildJoinRequests(payload)
     }
 
     private func resetReadySessionState(
@@ -303,8 +340,17 @@ extension DiscordRESTProvider {
                     return UserID(member.userID)
                 })
         }
-        let guilds = readyGuilds.compactMap {
-            $0.domain(currentUserID: currentUser?.id)
+        let guilds: [Guild] = readyGuilds.compactMap { readyGuild in
+            if let domain = readyGuild.domain(currentUserID: currentUser?.id) {
+                return domain
+            }
+            if readyGuild.dataMode == "partial",
+               let guildID = GuildID(readyGuild.id),
+               let cached = cachedGuildVersionCatalog[guildID]
+            {
+                return cached.guild
+            }
+            return nil
         }
         cachedGuilds = Dictionary(
             uniqueKeysWithValues: guilds.map { ($0.id, $0) }
@@ -312,26 +358,75 @@ extension DiscordRESTProvider {
         cachedGuildRailItems = guilds.map { .guild($0.id) }
         var voiceStates: [VoiceParticipantState] = []
         var currentUserRolesByGuild: [GuildID: [RoleID]] = [:]
+        var nextGuildVersionCatalog: [GuildID: DiscordGatewayFastCache.GuildVersionSnapshot] = [:]
         for guild in readyGuilds {
             let guildID = GuildID(guild.id)
+            let cachedVersion = guildID.flatMap { cachedGuildVersionCatalog[$0] }
+            let isPartialDelta = guild.dataMode == "partial" && cachedVersion != nil
             if let guildID {
                 applyGuildRulesChannelID(guild.rulesChannelID, guildID: guildID)
             }
-            if let guildID, !guild.channels.isEmpty {
-                cachedGuildChannelDTOs[guildID] = ChannelDTOStore(
-                    guild.channels.map { ($0.id, $0) },
-                    uniquingKeysWith: { _, newer in newer }
-                )
-                if let channels = try? Self.domainChannels(
-                    guild.channels, guildID: guildID
-                ) {
-                    cachedChannels[guildID] = channels
-                    restoreForumPostsAfterReady(previousForumPosts, guildID: guildID)
+            if let guildID {
+                if isPartialDelta, let cachedVersion {
+                    var channelMap = Dictionary(
+                        cachedVersion.channels.map { ($0.id, $0.dto()) },
+                        uniquingKeysWith: { _, newer in newer }
+                    )
+                    if let updates = guild.partialUpdates {
+                        for deletedID in updates.deletedChannelIDs {
+                            channelMap.removeValue(forKey: deletedID)
+                        }
+                        for updated in updates.channels {
+                            channelMap[updated.id] = updated
+                        }
+                    }
+                    let mergedDTOs = Array(channelMap.values)
+                    if !mergedDTOs.isEmpty {
+                        cachedGuildChannelDTOs[guildID] = ChannelDTOStore(
+                            mergedDTOs.map { ($0.id, $0) },
+                            uniquingKeysWith: { _, newer in newer }
+                        )
+                        if let channels = try? Self.domainChannels(mergedDTOs, guildID: guildID) {
+                            cachedChannels[guildID] = channels
+                            restoreForumPostsAfterReady(previousForumPosts, guildID: guildID)
+                        }
+                    }
+                } else if !guild.channels.isEmpty {
+                    cachedGuildChannelDTOs[guildID] = ChannelDTOStore(
+                        guild.channels.map { ($0.id, $0) },
+                        uniquingKeysWith: { _, newer in newer }
+                    )
+                    if let channels = try? Self.domainChannels(
+                        guild.channels, guildID: guildID
+                    ) {
+                        cachedChannels[guildID] = channels
+                        restoreForumPostsAfterReady(previousForumPosts, guildID: guildID)
+                    }
                 }
             }
-            if let guildID, !guild.roles.isEmpty {
-                cacheGuildRoles(guild.roles, in: guildID)
-                publishGuildRoles(guildID)
+            if let guildID {
+                if isPartialDelta, let cachedVersion {
+                    var roleMap = Dictionary(
+                        cachedVersion.roles.map { ($0.id, $0.dto()) },
+                        uniquingKeysWith: { _, newer in newer }
+                    )
+                    if let updates = guild.partialUpdates {
+                        for deletedID in updates.deletedRoleIDs {
+                            roleMap.removeValue(forKey: deletedID)
+                        }
+                        for updated in updates.roles {
+                            roleMap[updated.id] = updated
+                        }
+                    }
+                    let mergedRoles = Array(roleMap.values)
+                    if !mergedRoles.isEmpty {
+                        cacheGuildRoles(mergedRoles, in: guildID)
+                        publishGuildRoles(guildID)
+                    }
+                } else if !guild.roles.isEmpty {
+                    cacheGuildRoles(guild.roles, in: guildID)
+                    publishGuildRoles(guildID)
+                }
             }
             if !guild.threads.isEmpty {
                 ingestForumThreads(
@@ -361,16 +456,72 @@ extension DiscordRESTProvider {
                     currentUserRolesByGuild[guildID] = currentMember.roles.map(\.id)
                 }
             }
-            if let guildID, let emojis = guild.emojis {
-                publishEmojiCollection(emojis, guildID: guildID)
+            if let guildID {
+                if isPartialDelta, let cachedVersion {
+                    var emojiMap = Dictionary(
+                        cachedVersion.emojis.map { ($0.id, $0) },
+                        uniquingKeysWith: { _, newer in newer }
+                    )
+                    if let updates = guild.partialUpdates {
+                        for deletedID in updates.deletedEmojiIDs {
+                            emojiMap.removeValue(forKey: deletedID)
+                        }
+                        for updated in updates.emojis {
+                            if let domain = updated.domain(guildID: guildID) {
+                                emojiMap[domain.id] = domain
+                            }
+                        }
+                    }
+                    let mergedEmojis = Array(emojiMap.values)
+                    cachedGatewayEmojisByGuildID[guildID] = mergedEmojis
+                    continuation?.yield(.emojisChanged(guildID: guildID, emojis: mergedEmojis))
+                } else if let emojis = guild.emojis {
+                    publishEmojiCollection(emojis, guildID: guildID)
+                }
             }
             if let guildID {
-                let stickers = guild.stickers
-                    .map { $0.domain(guildID: guildID) }
-                    .filter(\.isAvailable)
+                let stickers: [MessageSticker]
+                if isPartialDelta, let cachedVersion {
+                    var stickerMap = Dictionary(
+                        cachedVersion.stickers.map { ($0.id, $0) },
+                        uniquingKeysWith: { _, newer in newer }
+                    )
+                    if let updates = guild.partialUpdates {
+                        for deletedID in updates.deletedStickerIDs {
+                            stickerMap.removeValue(forKey: deletedID)
+                        }
+                        for updated in updates.stickers {
+                            let domain = updated.domain(guildID: guildID)
+                            if domain.isAvailable {
+                                stickerMap[domain.id] = domain
+                            } else {
+                                stickerMap.removeValue(forKey: domain.id)
+                            }
+                        }
+                    }
+                    stickers = Array(stickerMap.values)
+                } else {
+                    stickers = guild.stickers
+                        .map { $0.domain(guildID: guildID) }
+                        .filter(\.isAvailable)
+                }
                 cachedStickersByGuild[guildID] = stickers
                 continuation?.yield(
                     .stickersChanged(guildID: guildID, stickers: stickers)
+                )
+            }
+            if let guildID,
+               let resolvedVersion = guild.version ?? cachedVersion?.version,
+               let domainGuild = cachedGuilds[guildID],
+               let storedChannels = cachedGuildChannelDTOs[guildID]
+            {
+                nextGuildVersionCatalog[guildID] = DiscordGatewayFastCache.GuildVersionSnapshot(
+                    version: resolvedVersion,
+                    guild: domainGuild,
+                    channels: storedChannels.values.map(CachedChannelDTORecord.init),
+                    roles: (cachedGuildRoles[guildID] ?? []).map(CachedGuildRoleDTORecord.init),
+                    emojis: cachedGatewayEmojisByGuildID[guildID] ?? [],
+                    stickers: cachedStickersByGuild[guildID] ?? []
                 )
             }
             for state in guild.voiceStates {
@@ -380,6 +531,7 @@ extension DiscordRESTProvider {
                 voiceStates.append(participant)
             }
         }
+        cachedGuildVersionCatalog = nextGuildVersionCatalog
         if !voiceStates.isEmpty {
             continuation?.yield(.voiceStatesReceived(voiceStates))
         }
@@ -409,6 +561,8 @@ extension DiscordRESTProvider {
         favoritesSync.personalizationConsented = ready.personalizationConsented ?? false
         publishProfileCustomStatus()
         applyInboxSettingsProto(ready.userSettingsProto, isPartial: false)
+        lastReadStatesSnapshot = readStates
+        lastUsesNewNotifications = ready.usesNewNotifications
         finishInitialGatewaySnapshot(
             InitialGatewaySnapshot(
                 readStates: readStates,
@@ -416,6 +570,7 @@ extension DiscordRESTProvider {
                 usesNewNotifications: ready.usesNewNotifications
             )
         )
+        scheduleGatewayFastCachePersist()
     }
 
     func handleUserSettingsProtoUpdateDispatch(
@@ -538,13 +693,13 @@ extension DiscordRESTProvider {
 
     func handleReadySupplementalDispatch(
         name: String,
-        body: JSONValue
+        payload: GatewayDispatchPayload
     ) async {
         let delivery = continuation
         delivery?.beginBatch()
         defer { delivery?.endBatch() }
-        if let supplemental = try? JSONValueDecoder().decode(
-            GatewayReadyGuildsDTO.self, from: body
+        if let supplemental = try? payload.decode(
+            GatewayReadyGuildsDTO.self
         ) {
             cacheReadySupplementalPrivateState(supplemental)
             applyReadySupplementalGuildProjection(supplemental)
@@ -554,7 +709,7 @@ extension DiscordRESTProvider {
             ))
         }
         let states = ReadySupplementalVoiceStateResolver.resolve(
-            body: body,
+            payload: payload,
             gatewayGuildIDs: gatewayGuildIDs
         )
         if !states.isEmpty {

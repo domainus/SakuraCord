@@ -212,6 +212,9 @@ extension DiscordRESTProvider {
         stickerFrecencyFlushTask = nil
         await flushStickerFrecencyIfNeeded()
         requestSafetyCircuitIsOpen = true
+        gatewayFastCachePersistTask?.cancel()
+        gatewayFastCachePersistTask = nil
+        persistedResumeBootstrapSnapshot = nil
         cancelStartupSearchCacheLoad()
         await flushForwardSearchPeopleCachePersistence()
         failInitialGatewaySnapshot(CancellationError())
@@ -261,6 +264,30 @@ extension DiscordRESTProvider {
         initialGatewaySnapshotResult = nil
         let token = try await authorizationToken()
         let baseline = DiscordProductionBaseline.current
+        let fastCache: DiscordGatewayFastCache? = if usesGatewayFastDiskCache, let accountID {
+            DiscordGatewayFastCache.load(for: accountID)
+        } else {
+            nil
+        }
+        if let fastCache {
+            cachedGuildVersionCatalog = fastCache.guildVersions
+        }
+        let usableResume: DiscordGatewayFastCache.ResumeState? = if let resume = fastCache?.resumeState,
+            !credentialSource.isPending,
+            Date.now.timeIntervalSince(resume.savedAt) <= DiscordGatewayFastCache.maximumResumeAgeSeconds
+        {
+            resume
+        } else {
+            nil
+        }
+        if let usableResume {
+            hydrateFromPersistedResumeState(usableResume)
+        } else {
+            persistedResumeBootstrapSnapshot = nil
+        }
+        let guildVersionsPayload: [String: JSONValue] = cachedGuildVersionCatalog.reduce(into: [:]) { result, entry in
+            result[entry.key.description] = .string(entry.value.version)
+        }
         let identifyEnvelope = GatewayEnvelope(
             op: 2,
             data: .object([
@@ -270,7 +297,7 @@ extension DiscordRESTProvider {
                 // requires CHANNEL_SYNC and opcode 38 resync handling.
                 "capabilities": .number(Double(baseline.defaultCapabilities)),
                 "properties": .object(clientMetadata.gatewayProperties()),
-                "client_state": .object(["guild_versions": .object([:])]),
+                "client_state": .object(["guild_versions": .object(guildVersionsPayload)]),
             ])
         )
         let identifyData = try gatewayCodec.encode(identifyEnvelope)
@@ -289,7 +316,10 @@ extension DiscordRESTProvider {
                 clientLaunchID: usesDesktopHeartbeat
                     ? clientMetadata.gatewayClientLaunchID : nil,
                 qosActive: clientAppState == "focused",
-                qosVersion: baseline.qosHeartbeatVersion
+                qosVersion: baseline.qosHeartbeatVersion,
+                initialSessionID: usableResume?.sessionID,
+                initialResumeGatewayURL: usableResume?.resumeGatewayURL,
+                initialSequence: usableResume?.sequence
             ),
             transport: gatewayTransport,
             clock: gatewayClock,
@@ -365,8 +395,8 @@ extension DiscordRESTProvider {
                     await attemptMemberSubscription(guildID: pendingMemberGuildID, restoringViewport: true)
                 }
             }
-        case .dispatch(let name, let value):
-            await handleGatewayDispatch(name: name, body: value)
+        case .dispatch(let name, let payload):
+            await handleGatewayDispatch(name: name, payload: payload)
         }
     }
 
@@ -563,20 +593,139 @@ extension DiscordRESTProvider {
     ) {
         switch collection.content {
         case .snapshot(let emojis):
+            let domain = emojis.compactMap { $0.domain(guildID: guildID) }
+            cachedGatewayEmojisByGuildID[guildID] = domain
             continuation?.yield(
                 .emojisChanged(
                     guildID: guildID,
-                    emojis: emojis.compactMap { $0.domain(guildID: guildID) }
+                    emojis: domain
                 )
             )
         case .update(let writes, let deletes):
+            let upserted = writes.compactMap { $0.domain(guildID: guildID) }
+            let deletedSet = Set(deletes)
+            var current = (cachedGatewayEmojisByGuildID[guildID] ?? []).filter {
+                !deletedSet.contains($0.id)
+            }
+            for emoji in upserted {
+                if let index = current.firstIndex(where: { $0.id == emoji.id }) {
+                    current[index] = emoji
+                } else {
+                    current.append(emoji)
+                }
+            }
+            cachedGatewayEmojisByGuildID[guildID] = current
             continuation?.yield(
                 .emojisUpdated(
                     guildID: guildID,
-                    upserted: writes.compactMap { $0.domain(guildID: guildID) },
+                    upserted: upserted,
                     deletedIDs: deletes
                 )
             )
+        }
+    }
+
+    func hydrateFromPersistedResumeState(
+        _ resume: DiscordGatewayFastCache.ResumeState
+    ) {
+        currentUser = resume.currentUser
+        gatewayGuildIDs = resume.gatewayGuildIDs
+        cachedGuilds = Dictionary(uniqueKeysWithValues: resume.guilds.map { ($0.id, $0) })
+        cachedGuildRailItems = resume.guildRailItems
+        cachedChannels = [nil: resume.privateChannels]
+        for (guildID, channels) in resume.channelsByGuildID {
+            cachedChannels[guildID] = channels
+        }
+        for (guildID, records) in resume.channelDTOsByGuildID {
+            let dtos = records.map { $0.dto() }
+            cachedGuildChannelDTOs[guildID] = ChannelDTOStore(
+                dtos.map { ($0.id, $0) },
+                uniquingKeysWith: { _, newer in newer }
+            )
+        }
+        for (guildID, records) in resume.rolesByGuildID {
+            cachedGuildRoles[guildID] = records.map { $0.dto() }
+        }
+        cachedGatewayEmojisByGuildID = resume.emojisByGuildID
+        cachedStickersByGuild = resume.stickersByGuildID
+        cachedGuildNotificationSettings = Dictionary(
+            resume.notificationSettings.map { ($0.guildID, $0) },
+            uniquingKeysWith: { _, newer in newer }
+        )
+        lastReadStatesSnapshot = resume.readStates
+        lastUsesNewNotifications = resume.usesNewNotifications
+        persistedResumeBootstrapSnapshot = InitialGatewaySnapshot(
+            readStates: resume.readStates,
+            notificationSettings: resume.notificationSettings,
+            usesNewNotifications: resume.usesNewNotifications
+        )
+    }
+
+    func scheduleGatewayFastCachePersist() {
+        guard usesGatewayFastDiskCache, !isClearingDerivedCaches, !requestSafetyCircuitIsOpen else { return }
+        gatewayFastCachePersistTask?.cancel()
+        gatewayFastCachePersistTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(500))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            await self?.persistGatewayFastCacheNow()
+        }
+    }
+
+    func persistGatewayFastCacheNow() async {
+        guard usesGatewayFastDiskCache,
+              !isClearingDerivedCaches,
+              !requestSafetyCircuitIsOpen,
+              let accountID
+        else { return }
+        let sessionSnapshot = await gatewaySession?.snapshot()
+        let resumeState: DiscordGatewayFastCache.ResumeState? = if let sessionSnapshot,
+            sessionSnapshot.state == .ready,
+            let sessionID = sessionSnapshot.sessionID,
+            let resumeURL = sessionSnapshot.resumeGatewayURL,
+            let sequence = sessionSnapshot.sequence,
+            let currentUser
+        {
+            DiscordGatewayFastCache.ResumeState(
+                sessionID: sessionID,
+                resumeGatewayURL: resumeURL,
+                sequence: sequence,
+                savedAt: .now,
+                currentUser: currentUser,
+                guilds: guildsInCurrentRailOrder(),
+                guildRailItems: cachedGuildRailItems,
+                gatewayGuildIDs: gatewayGuildIDs,
+                privateChannels: cachedChannels[nil] ?? [],
+                channelsByGuildID: cachedChannels.reduce(into: [:]) { result, entry in
+                    if let guildID = entry.key { result[guildID] = entry.value }
+                },
+                channelDTOsByGuildID: cachedGuildChannelDTOs.mapValues { store in
+                    store.values.map(CachedChannelDTORecord.init)
+                },
+                rolesByGuildID: cachedGuildRoles.mapValues { roles in
+                    roles.map(CachedGuildRoleDTORecord.init)
+                },
+                emojisByGuildID: cachedGatewayEmojisByGuildID,
+                stickersByGuildID: cachedStickersByGuild,
+                readStates: lastReadStatesSnapshot,
+                notificationSettings: cachedGuildNotificationSettings.values.sorted {
+                    ($0.guildID?.rawValue ?? 0) < ($1.guildID?.rawValue ?? 0)
+                },
+                usesNewNotifications: lastUsesNewNotifications
+            )
+        } else {
+            nil
+        }
+        guard resumeState != nil || !cachedGuildVersionCatalog.isEmpty else { return }
+        let cache = DiscordGatewayFastCache(
+            resumeState: resumeState,
+            guildVersions: cachedGuildVersionCatalog
+        )
+        Task.detached(priority: .utility) {
+            cache.save(for: accountID)
         }
     }
 

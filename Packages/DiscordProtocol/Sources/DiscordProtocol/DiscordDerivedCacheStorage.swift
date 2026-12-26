@@ -16,7 +16,11 @@ public enum DiscordDerivedCacheStorage {
         let urls = [
             directory.appending(path: "ForwardSearchPeople/\(safeID).json"),
             directory.appending(path: "QuickSwitcherChannelStore/\(safeID).json"),
-            directory.appending(path: "EmojiCache/\(safeID)", directoryHint: .isDirectory)
+            directory.appending(path: "EmojiCache/\(safeID)", directoryHint: .isDirectory),
+            directory.appending(path: "LaunchCache/account-\(safeID).sqlite"),
+            directory.appending(path: "LaunchCache/account-\(safeID).sqlite-wal"),
+            directory.appending(path: "LaunchCache/account-\(safeID).sqlite-shm"),
+            directory.appending(path: "GatewayFastCache/\(safeID).zst"),
         ]
         try await Task.detached(priority: .utility) {
             for url in urls where FileManager.default.fileExists(atPath: url.path) {

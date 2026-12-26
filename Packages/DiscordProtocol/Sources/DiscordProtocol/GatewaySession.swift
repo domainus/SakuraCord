@@ -87,7 +87,7 @@ enum GatewaySessionEvent: Sendable, Equatable {
     case deliveryFailed
     case payloadRejected(String)
     case stateChanged(ConnectionState)
-    case dispatch(name: String, data: JSONValue)
+    case dispatch(name: String, data: GatewayDispatchPayload)
 }
 
 enum GatewayCompression: String, Sendable {
@@ -123,6 +123,9 @@ actor GatewaySession {
         var maximumDecompressedPayloadSize: Int
         var backoffBase: Duration
         var backoffCap: Duration
+        var initialSessionID: String?
+        var initialResumeGatewayURL: String?
+        var initialSequence: Int?
 
         init(
             gatewayURL: URL,
@@ -141,7 +144,10 @@ actor GatewaySession {
             // bound, including on fresh Identify after a failed Resume.
             maximumDecompressedPayloadSize: Int = 64 * 1024 * 1024,
             backoffBase: Duration = .seconds(1),
-            backoffCap: Duration = .seconds(60)
+            backoffCap: Duration = .seconds(60),
+            initialSessionID: String? = nil,
+            initialResumeGatewayURL: String? = nil,
+            initialSequence: Int? = nil
         ) {
             self.gatewayURL = gatewayURL
             self.identifyPayload = identifyPayload
@@ -158,6 +164,9 @@ actor GatewaySession {
             self.maximumDecompressedPayloadSize = maximumDecompressedPayloadSize
             self.backoffBase = backoffBase
             self.backoffCap = backoffCap
+            self.initialSessionID = initialSessionID
+            self.initialResumeGatewayURL = initialResumeGatewayURL
+            self.initialSequence = initialSequence
         }
     }
 
@@ -230,6 +239,14 @@ actor GatewaySession {
         self.apiDiagnostics = apiDiagnostics
         heartbeatSession = configuration.heartbeatSession
         qosActive = configuration.qosActive
+        if let initialSessionID = configuration.initialSessionID,
+           let initialResumeGatewayURL = configuration.initialResumeGatewayURL,
+           let initialSequence = configuration.initialSequence
+        {
+            sessionID = initialSessionID
+            resumeGatewayURL = initialResumeGatewayURL
+            sequence = initialSequence
+        }
         let buffer = SessionEventBuffer<GatewaySessionEvent>(overflowEvent: .deliveryFailed)
         events = buffer.stream
         eventContinuation = buffer
@@ -582,6 +599,18 @@ actor GatewaySession {
                 "GatewayPayloadFraming", framing
             )
             for payload in payloads {
+                if codec is ETFGatewayCodec,
+                   let directOutcome = try await tryProcessDirectETFPayload(
+                       payload,
+                       generation: activeGeneration
+                   )
+                {
+                    if let outcome = directOutcome.outcome {
+                        await activeSocket.close(code: 4000)
+                        return outcome
+                    }
+                    continue
+                }
                 let envelope = try decodeGatewayPayload(payload)
                 apiDiagnostics.recordGateway(direction: "response", envelope: envelope)
                 if let outcome = try await process(envelope, generation: activeGeneration) {
@@ -591,6 +620,75 @@ actor GatewaySession {
             }
         }
         return .cancelled
+    }
+
+    private struct DirectETFProcessingResult {
+        let outcome: ConnectionOutcome?
+    }
+
+    /// Scans an ETF frame without building a `JSONValue` AST for large dispatch
+    /// events (`READY`, `READY_SUPPLEMENTAL`, `GUILD_CREATE`), avoiding hundreds
+    /// of thousands of intermediate allocations on bootstrap.
+    private func tryProcessDirectETFPayload(
+        _ payload: Data,
+        generation _: Int
+    ) async throws -> DirectETFProcessingResult? {
+        let scanned: ETFScannedEnvelope
+        do {
+            let scanning = discordPerformanceSignposter.beginInterval(
+                "GatewayEnvelopeDirectETFScan",
+                id: discordPerformanceSignposter.makeSignpostID()
+            )
+            defer {
+                discordPerformanceSignposter.endInterval(
+                    "GatewayEnvelopeDirectETFScan", scanning
+                )
+            }
+            scanned = try ETFDirectDecoder.scanEnvelope(payload)
+        } catch {
+            apiDiagnostics.recordGatewayData(
+                transport: "gateway",
+                direction: "response",
+                data: payload
+            )
+            throw error
+        }
+        guard scanned.op == 0,
+              let name = scanned.eventName,
+              let dataOffset = scanned.dataOffset,
+              name == "READY" || name == "READY_SUPPLEMENTAL" || name == "GUILD_CREATE"
+        else {
+            return nil
+        }
+        apiDiagnostics.recordGatewayFrameSummary(
+            direction: "response",
+            op: scanned.op,
+            sequence: scanned.sequence,
+            eventName: name,
+            byteCount: payload.count
+        )
+        if let incomingSequence = scanned.sequence {
+            sequence = incomingSequence
+        }
+        let dispatchPayload = GatewayDispatchPayload.etf(
+            ETFDispatchSlice(data: payload, termOffset: dataOffset)
+        )
+        if name == "READY" {
+            guard let readySessionID = scanned.readySessionID,
+                  let readyResumeURL = scanned.readyResumeGatewayURL
+            else {
+                throw GatewaySessionError.malformedPayload
+            }
+            sessionID = readySessionID
+            resumeGatewayURL = readyResumeURL
+            reconnectAttempts = 0
+            eventContinuation.yield(.dispatch(name: name, data: dispatchPayload))
+            transition(to: .ready)
+            eventContinuation.yield(.stateChanged(.ready))
+        } else {
+            eventContinuation.yield(.dispatch(name: name, data: dispatchPayload))
+        }
+        return DirectETFProcessingResult(outcome: nil)
     }
 
     private func decodeGatewayPayload(_ payload: Data) throws -> GatewayEnvelope {
@@ -656,16 +754,16 @@ actor GatewaySession {
             sessionID = readySessionID
             resumeGatewayURL = readyResumeURL
             reconnectAttempts = 0
-            eventContinuation.yield(.dispatch(name: name, data: data))
+            eventContinuation.yield(.dispatch(name: name, data: .json(data)))
             transition(to: .ready)
             eventContinuation.yield(.stateChanged(.ready))
         } else if name == "RESUMED" {
             reconnectAttempts = 0
-            eventContinuation.yield(.dispatch(name: name, data: data))
+            eventContinuation.yield(.dispatch(name: name, data: .json(data)))
             transition(to: .ready)
             eventContinuation.yield(.stateChanged(.ready))
         } else {
-            eventContinuation.yield(.dispatch(name: name, data: data))
+            eventContinuation.yield(.dispatch(name: name, data: .json(data)))
         }
     }
 

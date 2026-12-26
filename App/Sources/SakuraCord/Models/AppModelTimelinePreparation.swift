@@ -101,12 +101,26 @@ extension AppModel {
         // geometry. Keep its text warm rather than shifting cold CoreText work
         // into that synchronous first layout.
         guard !preparations.isEmpty || !replyPreparations.isEmpty else { return rows }
+        // Prewarm the newest visible tail synchronously for immediate first paint,
+        // and prewarm older rows in the page in the background unless a caller
+        // explicitly supplied a deterministic test checkpoint.
+        let synchronousTailCount = 12
+        let immediatePreparations: [NativeTimelineTextPresentation.Preparation]
+        let deferredPreparations: [NativeTimelineTextPresentation.Preparation]
+        if prewarmingCheckpoint == nil, preparations.count > synchronousTailCount {
+            let splitIndex = preparations.count - synchronousTailCount
+            deferredPreparations = Array(preparations[..<splitIndex])
+            immediatePreparations = Array(preparations[splitIndex...])
+        } else {
+            deferredPreparations = []
+            immediatePreparations = preparations
+        }
         let preparedReplies = await AppPerformanceSignposts.measure(
             "TimelineResolvedTextPrewarming"
         ) {
-            let worker = Task.detached(priority: priority) { [preparations, replyPreparations] in
+            let worker = Task.detached(priority: priority) { [immediatePreparations, replyPreparations] in
                 await Self.prewarmTimelineText(
-                    preparations, replies: replyPreparations, checkpoint: prewarmingCheckpoint
+                    immediatePreparations, replies: replyPreparations, checkpoint: prewarmingCheckpoint
                 )
             }
             return await withTaskCancellationHandler {
@@ -118,6 +132,13 @@ extension AppModel {
         guard !Task.isCancelled, accountSessionGeneration == sessionGeneration else { return [] }
         for prepared in preparedReplies {
             MessageReplySummary.install(prepared)
+        }
+        if !deferredPreparations.isEmpty {
+            Task.detached(priority: .utility) {
+                _ = await Self.prewarmTimelineText(
+                    deferredPreparations, replies: [], checkpoint: nil
+                )
+            }
         }
         return rows
     }

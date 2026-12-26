@@ -13,6 +13,7 @@ struct AppModelAccountSession {
     let allowsTransition: Bool
     let provider: any ChatProvider
     let database: SakuraCordDatabase?
+    let launchCache: AccountLaunchCache?
 }
 
 struct BootstrapHistoryPrefetch {
@@ -72,7 +73,8 @@ extension AppModel {
             installedRevision: installedAccountSessionRevision,
             allowsTransition: allowsTransition,
             provider: isBlockedTransition ? SignedOutChatProvider() : provider,
-            database: isBlockedTransition ? nil : database
+            database: isBlockedTransition ? nil : database,
+            launchCache: isBlockedTransition ? nil : launchCache
         )
     }
 
@@ -113,10 +115,12 @@ extension AppModel {
 
     func installAccountSession(
         provider: any ChatProvider,
-        database: SakuraCordDatabase?
+        database: SakuraCordDatabase?,
+        launchCache: AccountLaunchCache? = nil
     ) {
         self.provider = provider
         self.database = database
+        self.launchCache = launchCache
         installedAccountSessionRevision &+= 1
     }
 
@@ -1019,8 +1023,8 @@ nonisolated enum LocalHistoryMemberResolution {
 }
 
 nonisolated enum ChannelMessageCachePolicy {
-    static let maximumChannelCount = 8
-    static let maximumPreparedChannelCount = 3
+    static let maximumChannelCount = 32
+    static let maximumPreparedChannelCount = 8
     static let maximumMessageCountPerChannel = 250
 
     static func retainedMessages(from messages: [Message]) -> [Message] {

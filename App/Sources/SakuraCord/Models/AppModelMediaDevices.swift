@@ -82,7 +82,17 @@ extension AppModel {
         }
     }
 
+    func ensureMediaDeviceMonitorStarted() {
+        guard mediaDeviceMonitor == nil else { return }
+        mediaDeviceMonitor = MediaDeviceMonitor { [weak self] snapshot in
+            Task { @MainActor [weak self] in
+                await self?.installMediaDeviceSnapshot(snapshot)
+            }
+        }
+    }
+
     func refreshMediaDevices() async {
+        ensureMediaDeviceMonitorStarted()
         let snapshot = await Task.detached(priority: .userInitiated) {
             MediaDeviceCatalog.snapshot()
         }.value

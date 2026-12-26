@@ -195,6 +195,47 @@ struct ChannelDTO: Decodable {
         }
     }
 
+    init(cachedRecord: CachedChannelDTORecord) {
+        id = cachedRecord.id
+        guildID = cachedRecord.guildID
+        name = cachedRecord.name
+        icon = cachedRecord.icon
+        topic = cachedRecord.topic
+        nsfw = cachedRecord.nsfw
+        type = cachedRecord.type
+        parentID = cachedRecord.parentID
+        position = cachedRecord.position
+        permissionOverwrites = cachedRecord.permissionOverwrites?.map {
+            PermissionOverwriteDTO(id: $0.id, type: $0.type, allow: $0.allow, deny: $0.deny)
+        }
+        lastMessageID = cachedRecord.lastMessageID
+        flags = cachedRecord.flags
+        availableTags = cachedRecord.availableTags.map { tags in
+            LossyValue(value: LossyList(elements: tags.map {
+                ForumTagDTO(
+                    id: $0.id,
+                    name: $0.name,
+                    moderated: $0.moderated,
+                    emojiID: $0.emojiID,
+                    emojiName: $0.emojiName
+                )
+            }))
+        }
+        if cachedRecord.defaultReactionEmojiID != nil || cachedRecord.defaultReactionEmojiName != nil {
+            defaultReactionEmoji = LossyValue(value: DefaultReactionDTO(
+                emojiID: cachedRecord.defaultReactionEmojiID,
+                emojiName: cachedRecord.defaultReactionEmojiName
+            ))
+        }
+        defaultSortOrder = cachedRecord.defaultSortOrder.map { LossyValue(value: $0) }
+        defaultForumLayout = cachedRecord.defaultForumLayout.map { LossyValue(value: $0) }
+        defaultTagSetting = cachedRecord.defaultTagSetting.map { LossyValue(value: $0) }
+        defaultAutoArchiveDuration = cachedRecord.defaultAutoArchiveDuration
+        defaultThreadRateLimitPerUser = cachedRecord.defaultThreadRateLimitPerUser
+        rateLimitPerUser = cachedRecord.rateLimitPerUser
+        status = cachedRecord.status
+    }
+
     enum CodingKeys: String, CodingKey {
         case id
         case guildID = "guild_id"

@@ -127,6 +127,11 @@ struct LossyList<Element: Decodable>: Decodable {
     var elements: [Element] = []
     var skippedCount = 0
 
+    init(elements: [Element] = [], skippedCount: Int = 0) {
+        self.elements = elements
+        self.skippedCount = skippedCount
+    }
+
     init(from decoder: Decoder) throws {
         var container = try decoder.unkeyedContainer()
         while !container.isAtEnd {
@@ -144,6 +149,10 @@ extension LossyList: Sendable where Element: Sendable {}
 
 struct LossyValue<Element: Decodable>: Decodable {
     var value: Element?
+
+    init(value: Element?) {
+        self.value = value
+    }
 
     init(from decoder: Decoder) throws {
         value = try? Element(from: decoder)
